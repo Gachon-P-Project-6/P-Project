@@ -1,0 +1,12 @@
+# 학습용 추가 패키지 (B3, 공통 데이터 로더를 PyTorch로 쓸 때)
+# 설치: pip install -r requirements.txt -r requirements-train.txt
+#
+# PyTorch는 컴퓨터에 맞게 따로 설치한다 (pytorch.org 참고).
+#   GPU PC (NVIDIA): pip install torch --index-url https://download.pytorch.org/whl/cu121   (CUDA 버전에 맞게)
+#   노트북 CPU 시험:  pip install torch --index-url https://download.pytorch.org/whl/cpu
+#
+# transformers 5.x에서는 VideoMAE 어텐션 bias가 그대로는 안 들어가므로
+# 불러온 뒤 videomae_utils.fix_videomae_qv_bias()를 반드시 부른다 (README 참고).
+transformers>=4.40
+huggingface_hub>=0.23
+safetensors>=0.4
