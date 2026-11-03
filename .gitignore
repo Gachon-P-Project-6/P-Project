@@ -7,6 +7,8 @@ analysis/
 *.zip
 *.tar
 *.npy
+# 공유 드라이브에서 받은 압축 폴더
+drive-download-*/
 
 # 학습 산출물
 checkpoints/

@@ -1,0 +1,17 @@
+# AI Hub 라벨에서 나온 파일 (재배포 금지, 팀 공유 드라이브로만 주고받음)
+labels.csv
+situation_labels.csv
+frames/
+review_videos/
+
+# 수작업 검토 정답과 평가자 시트 (평가자에게 정답이 보이면 안 됨)
+manual_review/*.xlsx
+manual_review/answer_key.csv
+manual_review/agreement_report.md
+manual_review/disagreements.csv
+
+# 산출물 (팀 규칙: 코드만 올림)
+predictions/
+results/
+figures/
+runs/
