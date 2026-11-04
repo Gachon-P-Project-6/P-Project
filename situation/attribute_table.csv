@@ -1,0 +1,99 @@
+﻿type,group,b_signal,b_entry,a_direction,b_progress,a_signal,a_progress,a_progress_full,b_progress_full
+0,,,,,,,,선행자동차(1차사고차량)를 추돌,선행자동차(1차사고차량)
+1,,,,,straight,,,후행 추돌,선행 직진
+2,,,,,,,,주(정)차,후행 추돌
+5,,,,,straight,,straight,직진,중앙선 침범 직진
+11,,,,,lane_change,,straight,후행 직진,선행 진로 변경
+12,,,,,lane_change,,lane_change,동시 차로변경(진로변경) 정체차로에서 대기 중,동시 차로변경(진로변경)
+13,,,,,straight,,lane_change,진로변경(측면 충돌),직진(측면 충돌)
+21,0,,simultaneous,right,straight,,straight,오른쪽에서 직진,왼쪽에서 직진
+22,0,,first,right,straight,,straight,오른쪽에서 직진(후진입),왼쪽에서 직진(선진입)
+23,0,,later,right,straight,,straight,오른쪽에서 직진(선진입),왼쪽에서 직진(후진입)
+24,,,,opposite,left,,straight,(마주보며) 직진,(마주보며) 좌회전
+25,,,,left,left,,straight,왼쪽 도로에서 직진,오른쪽 도로에서 좌회전
+26,,,,right,left,,straight,오른쪽 도로에서 직진,왼쪽 도로에서 좌회전
+27,1,,simultaneous,,straight,,right,우회전,직진
+28,1,,first,,straight,,right,우회전(후진입),직진(선진입)
+29,1,,later,,straight,,right,우회전(선진입),직진(후진입)
+30,,,,right,left,,left,오른쪽 도로에서 좌회전,왼쪽 도로에서 좌회전
+31,2,,simultaneous,,straight,,straight,대로에서 직진,소로에서 직진
+32,,,,,left,,straight,대로에서 직진,소로에서 좌회전
+33,2,,first,,straight,,straight,대로에서 직진(후진입),소로에서 직진(선진입)
+34,2,,later,,straight,,straight,대로에서 직진(선진입),소로에서 직진(후진입)
+35,,,,left,left,,straight,소로에서 직진《좌측도로》,대로에서 좌회전《우측도로》
+36,,,,right,left,,straight,소로에서 직진《우측도로》,대로에서 좌회전《좌측도로》
+37,3,,simultaneous,,straight,,right,소로에서 우회전,대로에서 직진
+38,3,,first,,straight,,right,소로에서 우회전(후진입),대로에서 직진(선진입)
+39,3,,later,,straight,,right,소로에서 우회전(선진입),대로에서 직진(후진입)
+40,4,,simultaneous,,straight,,right,대로에서 우회전,소로에서 직진
+41,4,,first,,straight,,right,대로에서 우회전(후진입),소로에서 직진(선진입)
+43,,,,,left,,left,소로에서 좌회전,대로에서 좌회전
+52,,,,,right,,straight,직진(교차로 내 진로변경),우회전
+53,,,,,left,,straight,후행 직진(차로 좌측),선행 좌회전(차로 우측)
+54,,,,,right,,straight,후행 직진(차로 우측),선행 우회전(차로 좌측)
+55,,,,,left,,straight,후행 직진,선행 좌회전
+57,,,,right,right,,right,우회전(오른쪽 차로),우회전(왼쪽 차로)
+58,,,,,,,,정차 후 출발,추월
+60,5,red,,,straight,green,straight,[녹색신호] 직진,[적색신호] 직진
+61,6,green,,,straight,green,straight,"[녹색신호], 직진, [적색신호] 충돌",[녹색신호] 직진
+62,6,green,,,straight,yellow,straight,"[황색신호], 직진, [적색신호] 충돌",[녹색신호] 직진
+63,5,red,,,straight,yellow,straight,[황색신호] 직진,[적색신호] 직진
+64,,red,,,left,yellow,straight,[황색신호] 직진,[적색신호] 좌회진
+65,5,red,,,straight,red,straight,[적색신호] 직진,[적색신호] 직진
+66,7,green_left,,,left,red,straight,[적색신호] 직진,[녹색 좌회전 신호] 좌회전
+67,7,red,,,left,red,straight,[적색신호] 직진,[적색신호] 좌회전
+68,7,yellow,,,left,red,straight,[적색신호] 직진,[황색신호] 좌회전
+69,8,green,,,straight,green_left,left,"[녹색 좌회전 신호]좌회전, [적색신호] 충돌",[녹색신호] 직진
+70,8,green,,,straight,yellow,left,"[황색신호] 좌회전, [적색신호] 충돌",[녹색신호] 직진
+71,9,green_left,,opposite,left,red,straight,(마주보며) [적색신호] 직진,(마주보며) [녹색좌회전신호] 좌회전
+72,9,red,,opposite,left,red,straight,(마주보며) [적색신호] 직진,(마주보며) [적색신호] 좌회전
+73,,green,,opposite,left,green,straight,(마주보며) [녹색신호] 직진,(마주보며) [녹색신호] 좌회전(비보호좌회전 아님)
+74,,green,,opposite,left,yellow,straight,(마주보며) [황색신호] 직진,"(마주보며) [녹색신호] 좌회전, [황색신호] 충돌"
+75,9,yellow,,opposite,left,yellow,straight,(마주보며) [황색신호] 직진,(마주보며) [황색신호] 좌회전
+76,,green,,opposite,straight,green_left,left,"(마주보며) [녹색좌회전신호] 좌회전, [적색신호 충돌]",(마주보며) [녹색신호] 직진
+77,,green,,opposite,straight,yellow,left,"(마주보며) [황색신호] 좌회전, [적색신호] 충돌",(마주보며) [녹색신호] 직진
+78,,,,opposite,right,green_left,left,[녹색 좌회전 신호] 좌회전,맞은편 우회전
+79,,green,,opposite,straight,green,left,(마주보며) [녹색신호] 좌회전(비보호좌회전),(마주보며) [녹색신호] 직진
+80,10,red,,,straight,,straight,[무신호] 직진,[적색신호] 직진
+81,10,green,,,straight,,straight,[무신호] 직진,[녹색신호] 직진
+82,10,yellow,,,straight,,straight,[무신호] 직진,[황색신호] 직진
+83,11,red,,,straight,,right,[무신호] 우회전,[적색신호] 직진
+84,11,green,,,straight,,right,[무신호] 우회전,[녹색신호] 직진
+86,12,red,,,straight,,left,[무신호] 좌회전,[적색신호] 직진
+87,12,green,,,straight,,left,[무신호] 좌회전,[녹색신호] 직진
+88,12,yellow,,,straight,,left,[무신호] 좌회전,[황색신호] 직진
+89,,,,,right,green,straight,[녹색신호] 직진 (교차로 내 진로변경),우회전
+90,,green_left,,,left,,,중앙선 침범 추월,[녹색 좌회전 신호] 좌회전
+91,,,,opposite,uturn,,straight,(마주보며) 직진,상시유턴구역에서 유턴
+92,,,,opposite,uturn,,straight,(마주보며) 직진,신호에 따른 유턴
+93,,,,left,uturn,,right,우회전(좌측도로),상시유턴구역에서 유턴
+94,,,,left,uturn,,right,우회전(좌측도로),신호에 따른 유턴
+95,,,,,uturn,,uturn,유턴(선행),급 유턴(후행)
+96,,,,,uturn,,uturn,동시 유턴(선행),동시 유턴(후행)
+97,,,,,,,,정차 후 출발,추월
+98,,green_left,,,left,green_left,straight,[녹색 좌회전 신호] 직진 (좌회전 노면표시차로),[녹색 좌회전 신호] 좌회전 (직진·좌회전 노면표시차로)
+99,,green,,,left,green,straight,[녹색 직진·좌회전 신호] 후행 직진(좌회전 노면표시차로),[녹색 직진·좌회전 신호] 선행 좌회전 (직진·좌회전 노면표시차로)
+100,,,,,left,,straight,직진(직진·좌회전 노면표시차로),좌회전 (직진 노면표시차로)
+101,,,,,straight,,right,추월 우회전(직진 노면표시차로),직진(직진·우회전 노면표시차로)
+102,,,,,straight,,right,선행 우회전(직진·우회전 노면표시차로),후행 직진(우회전 노면표시차로)
+103,,red,,,straight,green,straight,[녹색신호] 직진,[적색신호] 직진 (긴급자동차)
+106,,,,,right,,straight,직진,우회전
+107,,,,left,left,,straight,왼쪽 도로에서 직진,오른쪽 도로에서 좌회전
+108,,,,right,left,,straight,오른쪽 도로에서 직진,왼쪽 도로에서 좌회전
+109,,,,right,left,,left,오른쪽 도로에서 좌회전,왼쪽 도로에서 좌회전
+110,,,,,left,,straight,대로에서 직진,소로에서 좌회전
+111,,,,,right,,straight,대로에서 직진,소로에서 우회전
+112,13,,,left,left,,straight,소로에서 직진[좌측도로],대로에서 좌회전[우측도로]
+113,13,,,right,left,,straight,소로에서 직진[우측도로],대로에서 좌회전[좌측도로]
+114,,,,,left,,left,소로에서 좌회전,대로에서 좌회전
+115,,,,,right,,straight,소로에서 직진,대로에서 우회전
+116,,,,,left,,left,대로에서 좌회전,소로에서 좌회전
+120,,,,right,left,,straight,일시정지 위반 직진[우측도로],표지가 없는 도로에서 좌회전[좌회전]
+122,,,,,left,,left,일시정지 위반 좌회전,표지가 없는 도로에서 좌회전
+124,,,,,right,,straight,차도에서 직진,차도가 아닌 장소에서 우회전 진입
+126,,,,,straight,,straight,통로 직진,주차구역에서 직진 출자
+128,,,,,,,,회전교차로 진입,교차로 내 회전
+129,,,,,lane_change,,,회전(회전 2차로),진로변경(회전1차로→회전2차로)
+130,,,,,,,,회전교차로 진입(1차로→회전2차로),회전교차로 진입(2차로→회전2차로)
+131,,,,,,,,회전(회전 1차로),회전교차로 대진입
+132,,,,,,,lane_change,진로변경(회전1차로→회전2차로),회전교차로 진입

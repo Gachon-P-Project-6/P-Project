@@ -1,0 +1,12 @@
+# AI Hub 영상에서 나온 파일과 학습 산출물 (GitHub에 올리지 않음)
+check/
+det/
+yolo_data/
+runs/
+logs/
+*.pt
+party.jsonl
+flow.jsonl
+features*.csv
+out/
+models/
