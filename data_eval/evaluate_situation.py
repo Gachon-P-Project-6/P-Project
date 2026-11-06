@@ -15,8 +15,14 @@ M3가 'unknown'(신호등이 안 보임 등)으로 낸 영상은 오답이 아�
     first_entry : me / other / unknown
     (두 열 중 하나만 있어도 된다)
 
+정답 두 가지 (--gold):
+    auto  (기본): situation_labels.csv 자동 정답 (1인칭 영상 전체, '내 차' = 과실 적은 쪽 규칙)
+    human       : manual_review/human_labels.csv 사람이 영상을 보고 표시한 정답 (dev 60, test 100건)
+                  자동 정답의 '내 차' 규칙이 완벽하지 않으므로(사람과 약 82% 일치) 최종 보고에는 둘 다 쓴다.
+
 사용법:
     python evaluate_situation.py --pred predictions/situation_m3_dev.csv --split dev
+    python evaluate_situation.py --pred predictions/situation_m3_test.csv --split test --gold human
 """
 import argparse, collections, csv, os, sys
 
@@ -34,11 +40,20 @@ def main():
     ap.add_argument("--pred", default="", help="없으면 기준값(학습 최빈값)만 계산")
     ap.add_argument("--split", required=True, choices=["dev", "test"])
     ap.add_argument("--gt", default=os.path.join(HERE, "situation_labels.csv"))
+    ap.add_argument("--gold", default="auto", choices=["auto", "human"])
+    ap.add_argument("--human", default=os.path.join(HERE, "manual_review", "human_labels.csv"))
     args = ap.parse_args()
 
     gt = read_csv(args.gt)
     train = [r for r in gt if r["split"] == "train" and r["pov"] == "1"]
-    ev = [r for r in gt if r["split"] == args.split and r["pov"] == "1"]
+    if args.gold == "human":
+        ev = [{"video_name": r["video_name"],
+               "my_signal_entry": "" if r["my_signal"] == "unknown" else r["my_signal"],
+               "first_entry_me": "" if r["first_entry"] == "unknown" else r["first_entry"]}
+              for r in read_csv(args.human) if r["split"] == args.split]
+        print("(정답: 사람 표시. '안 보임'·'판단 불가'로 표시한 영상은 뺌)")
+    else:
+        ev = [r for r in gt if r["split"] == args.split and r["pov"] == "1"]
     preds = {r["video_name"]: r for r in read_csv(args.pred)} if args.pred else {}
 
     print(f"=== {args.split} 1인칭 {len(ev)}건 ===")

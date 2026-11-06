@@ -1,0 +1,10 @@
+split v2 / seed=42 / dev-size=450 / min-type-for-dev=10
+train 3797  dev 450  test 645  excluded(학습에서 제외) 432
+유형 수: train 96  dev 62  test 78
+dev에만 있고 train에 없는 유형: []
+test 유형 중 train에 없는 유형: ['0']
+장소별 (train/dev/test): {'T자형교차로': (906, 107, 163), '사거리교차로(신호등없음)': (1003, 122, 184), '사거리교차로(신호등있음)': (1676, 195, 265), '회전교차로': (212, 26, 33)}
+1인칭 비율: train 0.861  dev 0.862  test 0.850
+CCTV: train 23  dev 5  test 6
+test 중 과실비율 불일치(rate_mismatch, 제외하지 않음): 5
+중복 처리(--dup): 테스트 사본 제외 85, 라벨 충돌 묶음 제외 183, 같은 장면 추가 사본 제외 145  (테스트 안의 중복 묶음 7개는 그대로 둠)

@@ -106,7 +106,7 @@ def main():
     ap.add_argument("--methods", nargs="*", default=None, help="비교할 방법 이름들 (기본: 폴더의 전부)")
     ap.add_argument("--pred-dir", default=os.path.join(HERE, "predictions"))
     ap.add_argument("--labels", default=os.path.join(HERE, "labels.csv"))
-    ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v1"))
+    ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v2"))
     ap.add_argument("--type-table", default=os.path.join(HERE, "type_table.csv"))
     ap.add_argument("--clean", action="store_true", help="라벨 불일치(rate_mismatch) 영상 제외")
     ap.add_argument("--boot", type=int, default=10000)

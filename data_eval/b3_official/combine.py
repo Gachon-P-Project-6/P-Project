@@ -33,7 +33,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--runs", default=os.path.join(ROOT, "runs", "b3"))
     ap.add_argument("--labels", default=os.path.join(ROOT, "labels.csv"))
-    ap.add_argument("--splits", default=os.path.join(ROOT, "splits", "v1"))
+    ap.add_argument("--splits", default=os.path.join(ROOT, "splits", "v2"))
     ap.add_argument("--type-table", default=os.path.join(ROOT, "type_table.csv"))
     ap.add_argument("--out", default="")
     args = ap.parse_args()

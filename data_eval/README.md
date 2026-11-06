@@ -7,7 +7,7 @@ AI Hub 교통사고 영상(차대차 교차로 4종, 5,324건)의 **라벨 정�
 
 ## 꼭 지켜야 할 것 (전원)
 
-1. **데이터 분할은 `splits/v1`만 씁니다.** train 4,210 / dev 450 / test 645건입니다. 모델과 설정은 dev로 고르고, **test는 모든 설정을 확정한 뒤 마지막에 한 번만** 평가합니다.
+1. **데이터 분할은 `splits/v2`만 씁니다.** train 3,797 / dev 450 / test 645건입니다. v1에는 같은 장면이 이름만 바뀌어 여러 번 들어간 영상이 있어 테스트 73건이 학습 쪽에 사본을 갖고 있었습니다(점수가 부풀 수 있음). v2는 이 중복을 정리했습니다. 코드 기본값은 모두 v2입니다(`dataset.SPLIT_VERSION`). 모델과 설정은 dev로 고르고, **test는 모든 설정을 확정한 뒤 마지막에 한 번만** 평가합니다.
 2. **유형·요소 번호는 `label_space.json`을 따릅니다.** 각자 번호를 새로 매기면 결과를 서로 비교할 수 없습니다. `dataset.py`의 `LabelSpace.load()`로 불러옵니다.
 3. **VideoMAE를 불러온 뒤에는 `fix_videomae_qv_bias()`를 반드시 호출합니다.** transformers 5.x에서는 사전학습 어텐션 bias(q_bias, v_bias)가 자동으로 들어가지 않아서, 그대로 쓰면 성능이 떨어집니다.
    ```python
@@ -17,22 +17,25 @@ AI Hub 교통사고 영상(차대차 교차로 4종, 5,324건)의 **라벨 정�
    model = VideoMAEForVideoClassification.from_pretrained(ckpt, num_labels=..., ignore_mismatched_sizes=True)
    fix_videomae_qv_bias(model, ckpt)   # "12/12개 층" 이 나오면 정상
    ```
-4. **예측 결과는 `PREDICTION_FORMAT.md` 형식의 CSV로 내고 `evaluate.py`로 채점합니다.** 파일 이름은 `predictions/<방법이름>_<split>_seed<번호>.csv`입니다 (예: `proposed_dev_seed1.csv`).
+4. **예측 결과는 `PREDICTION_FORMAT.md` 형식의 CSV로 내고 `evaluate.py`로 채점합니다.** 파일 이름은 `predictions/<방법이름>_<split>_seed<번호>.csv`입니다 (예: `proposed_dev_seed1.csv`). 만든 예측 파일은 **구글 드라이브의 `predictions` 폴더**에 올려 주세요. M1이 모아서 같은 기준으로 채점·통계를 냅니다.
 5. **AI Hub 데이터와 거기서 나온 파일(영상, 프레임, labels.csv)은 GitHub에 올리지 않습니다.** 재배포 금지입니다. 팀 공유 드라이브로만 주고받습니다.
 
 ## 역할별로 쓸 파일
 
 | 누가 | 파일 | 용도 |
 |---|---|---|
-| M2 (모델) | `dataset.py` | 공통 데이터 로더. `ClipDataset`이 영상마다 `(16, 3, 224, 224)` 프레임과 정답(유형, 4개 요소, 과실비율)을 줍니다 |
+| M2 (모델) | `train_template.py` | **학습 틀.** 데이터 → VideoMAE(bias 보정 포함) → 예측 파일까지 연결돼 있음. 모델 부분(`build_model`, `forward`, `compute_loss`)만 바꾸면 됨. 그대로 돌리면 B4 기준선 |
+| | `dataset.py` | 공통 데이터 로더. `ClipDataset`이 영상마다 `(16, 3, 224, 224)` 프레임과 정답(유형, 4개 요소, 과실비율)을 줍니다 |
 | | `videomae_utils.py` | VideoMAE bias 보정 (위 3번) |
 | | `b3_official/` | B3(요소별 분류) 공식 기준선. 학습·조합 방법은 `b3_official/README_B3.md` |
 | | `dataset.py`의 `write_predictions()` | 모델 확률을 예측 CSV 형식으로 저장 |
 | M3 (상황 판단·RAG) | `ClipDataset(..., with_situation=True)` | 신호 색(`my_signal`)·진입 순서(`first_entry`) 정답 포함 |
 | | `evaluate_situation.py` | 신호·진입 순서 정확도. 기준값("항상 내가 먼저" 등)과 같이 보고합니다 |
-| 전원 | `evaluate.py` | 예측 CSV 하나를 채점합니다. Top-1/3, 과실 MAE, 야간·희소 유형 등 부분집합 결과 |
+| 전원 | `run_all_eval.py` | **한 번에 채점.** `predictions/`의 파일을 형식 검사 → 채점 → 종합표 → 통계 검정까지. 올리기 전에 `--check-only`로 형식만 확인 가능 |
+| | `evaluate.py` | 예측 CSV 하나를 채점합니다. Top-1/3, 과실 MAE, 야간·희소 유형 등 부분집합 결과 |
 | | `stats.py` | 여러 시드 평균, 신뢰구간, 방법 간 유의성 검정 (McNemar, Holm 보정) |
 | | `summarize.py` | 보고서용 표 4개 (주요 지표, 부분집합, ablation, 계획서 목표 대비) |
+| M1 | `dedup_check.py` | 프레임을 비교해 중복 영상 찾기 (계획서 '중복 의심 22건' 확인) |
 | | `baseline_b0.py` | B0 기준선 (최빈 유형, 상수 30%) |
 
 ## 빠른 시작
@@ -70,9 +73,8 @@ from dataset import write_predictions
 write_predictions("predictions/proposed_dev_seed1.csv", video_names, type_probs, ls)   # type_probs: (N, 97) 확률
 ```
 ```
-python evaluate.py --pred predictions/proposed_dev_seed1.csv --split dev
-python stats.py --split dev --reference proposed       # 시드 여러 개가 모이면
-python summarize.py --split dev --reference proposed
+python run_all_eval.py --split dev --check-only      # 형식만 확인 (드라이브에 올리기 전에)
+python run_all_eval.py --split dev                   # 형식 검사 + 채점 + 종합표 + 통계 검정 한 번에
 ```
 
 ## GitHub에 없는 것
@@ -82,9 +84,10 @@ python summarize.py --split dev --reference proposed
 | 영상, `frames/` | AI Hub 재배포 금지, 용량 큼 | 팀 공유 드라이브 |
 | `labels.csv`, `situation_labels.csv` | AI Hub 라벨에서 나온 파일 | 팀 공유 드라이브 |
 | `manual_review/` 정답·평가자 엑셀·영상 | 평가자에게 정답이 보이면 안 됨 | M1이 평가자에게 따로 전달 |
-| `runs/`, `predictions/`, `results/`, `figures/`, `*.pt` | 산출물 (팀 규칙: 코드만 올림) | 팀 공유 드라이브 |
+| `predictions/` (모델 예측 파일) | 산출물 (팀 규칙: 코드만 올림) | 팀 공유 드라이브 `predictions` 폴더에 올리기 |
+| `runs/`, `results/`, `figures/`, `*.pt` | 산출물 (팀 규칙: 코드만 올림) | 팀 공유 드라이브 |
 
-`splits/v1`, `label_space.json`, `type_table.csv`는 영상 ID와 번호표만 담은 작은 공통 설정 파일이라 함께 올립니다.
+`splits/v1`·`splits/v2`, `label_space.json`, `type_table.csv`는 영상 ID와 번호표만 담은 작은 공통 설정 파일이라 함께 올립니다.
 
 ## 문의
 
@@ -118,7 +121,7 @@ python build_labels.py --data "<라벨데이터 폴더>\095.교통사고 영상 
 ## labels.csv 주요 열
 
 - `split_source`: `train`(AI Hub 학습 세트) / `test`(AI Hub 검증 세트 = 본 과제 테스트). 개발 세트 분리는 다음 단계에서 한다.
-- `rate_A`: 사고객체 A의 과실비율. 1인칭 영상은 촬영 차량이 B이므로 '내 과실' = 100 − `rate_A`.
+- `rate_A`: 사고객체 A의 과실비율. 1인칭 영상의 촬영 차량은 설명서상 B지만, 수작업 검토 결과 실제로는 **과실이 적은 쪽**인 경우가 많다(아래 '신호·진입 순서 정답' 참고). '내 과실'을 화면에 보여 줄 때 주의.
 - `table_rate_A`: 유형표의 기본과실 A.
 - `schema`: 원래 JSON 형식 (`rate_single`, `rateAB`, `rateAB+accident_type`).
 - `flags`: `rate_mismatch`(과실비율이 유형표와 다름, 24건), `cctv`(CCTV 영상, 36건).
@@ -131,12 +134,15 @@ python build_labels.py --data "<라벨데이터 폴더>\095.교통사고 영상 
 | 4개 요소 조합으로 유형 결정 | 99.7% | 99.70% |
 | 유형 수 | 98개 (정리 후 97개) | 98개 (불일치 제외 후 97개) |
 | 학습 데이터 조합 수 | 114개 | 116개 (정의 확인 필요) |
-| B0 최빈 유형 정확도 | 6.5% | 6.51% |
+| B0 최빈 유형 정확도 | 6.5% | 6.51% (v1) → 7.8% (v2, 최빈 유형이 바뀜) |
 | B0 상수 30% MAE / 정확 일치 | 22.7%p / 21.6% | 22.68%p / 21.55% |
-| 희소 유형 비율 | 13.6% (88건) | 13.6% (88건) |
+| 희소 유형 비율 | 13.6% (88건) | 13.6% (88건, v1) → 16.0% (103건, v2) |
 | 테스트 5건 이상 유형 | 37개 | 37개 |
 
-헷갈리는 유형 37%(239건), 상한 88.4%, 중복 의심 22건은 정의를 팀원에게 확인한 뒤 재현한다.
+| 헷갈리는 유형 비율 (테스트) | 37% (239건) | 38.1% (246건) |
+| 헷갈리는 유형 상한 | 88.4% | 88.1% (학습 최빈값 기준 87.1%) |
+
+헷갈리는 유형은 `confusable_groups.py`의 v2 정의로 확정했다. 차이(7건)는 집계 시점의 라벨 정리 차이로 본다. 중복 의심 22건은 `dedup_check.py`로 프레임을 비교해 확인한다.
 
 ## 참고
 
@@ -144,7 +150,23 @@ python build_labels.py --data "<라벨데이터 폴더>\095.교통사고 영상 
 
 ---
 
-# 데이터 분할 (split v1)
+# 데이터 분할 (split v2, 중복 정리 / v1은 기록용)
+
+**v2를 쓴다.** v2는 v1과 같은 규칙에 중복 처리를 더했다 (`make_split.py --dup results/duplicates.csv`, `dedup_check.py` 결과 사용).
+
+| 세트 | v1 | v2 | 바뀐 점 |
+|---|---|---|---|
+| train | 4,210 | 3,797 | 테스트 사본 85, 라벨이 서로 다른 같은 장면 묶음 183, 같은 장면 추가 사본 145를 뺌 |
+| dev | 450 | 450 | 묶음 단위로 다시 뽑아 학습과 같은 장면이 없음 |
+| test | 645 | 645 | 그대로 (AI Hub 검증 세트) |
+| excluded | 19 | 432 | 제외 사유는 `excluded.csv`의 `exclude_reason` |
+
+- 중복 검사: 영상마다 프레임 4장을 16x16 밝기 패턴으로 비교. 중복 묶음 287개, 사본 344개. 무작위 16쌍을 눈으로 확인해 모두 실제 중복이었다.
+- v1에서는 테스트 73건(11%), 개발 42건이 학습 쪽에 같은 장면을 갖고 있었다. v2는 세트 사이 중복이 0이다.
+- 같은 장면인데 사고 유형 라벨이 다른 묶음이 110개 있었다. 어느 라벨이 맞는지 알 수 없어 학습에서 뺐다. 테스트 안의 이런 영상은 그대로 둔다(공식 정답).
+- 유형 번호표(`label_space.json`, 97개)는 v1 기준 그대로 쓴다. v2 학습 세트에서는 122번 유형(원래 1건)이 빠졌지만 번호는 바꾸지 않는다.
+
+## (기록) v1
 
 ## 실행
 
@@ -241,14 +263,14 @@ python evaluate.py --pred predictions/b0_type_dev.csv --split dev --out results/
 | 과실 정확 일치 | 15.6% | 22.0% |
 | 과실 MAE | 37.98%p | 22.82%p |
 
-- 계획서의 B0(6.5%, 22.7%p, 21.6%)는 테스트 세트 기준이다. 개발 세트 기준으로는 위와 같다. 테스트 점수는 12/1 이후 다른 방법과 함께 한 번에 계산한다.
-- 헷갈리는 유형 묶음(`confusable_groups.csv`)은 13개 묶음, 37개 유형이다. 정의는 `confusable_groups.py` 맨 위 설명 참고. 계획서 수치와 정의가 다를 수 있어 팀 확인이 필요하다.
+- 계획서의 B0(6.5%, 22.7%p, 21.6%)는 테스트 세트 기준이다. 개발 세트 기준으로는 위와 같다. 테스트 점수는 모델을 확정한 뒤 다른 방법과 함께 한 번에 계산한다.
+- 헷갈리는 유형 묶음(`confusable_groups.csv`)은 13개 묶음, 38개 유형이다 (v2 정의). 장소·장소 특징이 같고 진행 방향 설명에서 신호 색과 진입 순서만 다른 유형끼리 묶었다. v1은 PDF에서 잘린 문장을 써서 41.7%로 과대 집계됐다. 자세한 정의는 `confusable_groups.py` 맨 위 설명 참고.
 
 ---
 
 # B3 (공식 방식 재현)
 
-`b3_official/README_B3.md` 참고. 요소 4개를 VideoMAE로 따로 학습한 뒤 조합한다. 본 학습은 **GPU PC에서 실행**한다. 노트북 CPU로 영상 8개, 1에폭 시험 실행을 해서 학습부터 확률 저장까지 정상 동작을 확인했다(10/28).
+`b3_official/README_B3.md` 참고. 요소 4개를 VideoMAE로 따로 학습한 뒤 조합한다. 본 학습은 **GPU PC에서 실행**한다. 노트북 CPU로 영상 8개, 1에폭 시험 실행을 해서 학습부터 확률 저장까지 정상 동작을 확인했다.
 
 ## VideoMAE 가중치 보정 (videomae_utils.py) ★모든 VideoMAE 사용자
 
@@ -271,7 +293,7 @@ M2(제안 방법), B1, B4도 반드시 같은 보정을 해야 공정한 비교�
 
 ```
 python stats.py --split dev --reference proposed
-python stats.py --split test --reference proposed            # 12/1 이후
+python stats.py --split test --reference proposed            # 모델 확정 후
 python stats.py --split test --reference proposed --clean    # 라벨 불일치 5건 뺀 640건 기준
 ```
 
@@ -307,7 +329,7 @@ python stats.py --split test --reference proposed --clean    # 라벨 불일치 
 
 ```
 python summarize.py --split dev
-python summarize.py --split test      # 12/1 이후
+python summarize.py --split test      # 모델 확정 후
 ```
 
 ## 만드는 표 (`results/summary_<split>.md`)
@@ -349,28 +371,37 @@ python evaluate_situation.py --split dev --pred predictions/situation_m3_dev.csv
 - `type_table.csv`에 **`a_progress_full`, `b_progress_full` 열을 추가**했다. PDF에서 여러 줄로 나뉜 칸을 합친 A·B 진행 설명 전체다 (예: 69번 `[녹색 좌회전 신호]좌회전, [적색신호] 충돌`). 기존 `*_text` 열은 잘린 칸이 있으니 이 열을 쓴다. 데이터에 있는 98개 유형은 원문과 대조해 확인했다.
 - 설명의 `[녹색신호]`, `[적색신호]`, `[황색신호]`, `[녹색 좌회전 신호]`, `[무신호]`를 신호 정답으로, `(선진입)`, `(후진입)`을 진입 순서 정답으로 쓴다.
 - 신호는 진입할 때(`*_entry`)와 충돌할 때(`*_collision`)를 나눈다. 예: `[녹색신호], 직진, [적색신호] 충돌` → entry=green, collision=red.
-- 1인칭 영상은 촬영 차량 = B이므로 `my_signal_entry` = B의 신호, `first_entry_me` = me/other.
+- 1인칭 영상의 '내 차'는 **과실이 적은 쪽**(rate_A < 50이면 A, 아니면 B)으로 본다 (`me_side` 열). 데이터 설명서는 '1인칭은 본인을 B로 간주'라고 하지만, 영상 160개를 사람이 확인해 보니 설명서 규칙은 사람과 신호 60%, 진입 순서 64%만 맞았고 과실 적은 쪽 규칙은 81%, 82% 맞았다. 이전 규칙은 `python situation_labels.py --me-rule spec`.
 
 ## 결과
 
 | | 유형 수 | 1인칭 영상 (학습 / 개발 / 테스트) |
 |---|---|---|
-| 신호 정답 있음 | 33개 | 889 / 96 / 136건 |
-| 진입 순서 정답 있음 | 9개 | 275 / 29 / 54건 |
+| 신호 정답 있음 | 33개 | 1,025 / 119 / 168건 |
+| 진입 순서 정답 있음 | 9개 | 257 / 28 / 54건 |
 
 - `situation_types.csv`: 유형별 신호·진입 순서 (사람이 검토하기 쉬운 표)
 - `situation_labels.csv`: 영상별 정답 (AI Hub 라벨에서 나온 것이므로 GitHub에 올리지 않음)
 
 ## 주의: 목표치와 기준값
 
-| 과제 | 계획서 목표 | 기준(학습 최빈값) 개발 | 기준 테스트 |
-|---|---|---|---|
-| 내 차 신호 색 | 80% 이상 | 46.9% ('green') | 55.9% |
-| 진입 순서 | 70% 이상 | **72.4%** ('me') | **66.7%** |
+정답이 두 가지다. **최종 보고는 사람 정답(human)을 기본으로 하고, 자동 정답은 건수가 많은 보조 결과로 쓴다.**
 
-- 진입 순서는 영상을 보지 않고 '내가 먼저'만 찍어도 목표(70%) 근처가 나온다. 목표 달성 여부보다 **기준값 대비 향상**으로 보고해야 한다. 팀과 목표 재검토 필요.
-- 진입 순서 정답은 개발 29건, 테스트 54건뿐이라 신뢰구간이 넓다.
-- 계획서 6.1의 수작업 정답(개발 60, 테스트 100건)으로 이 자동 정답이 맞는지도 확인한다 (다음 작업).
+| 과제 | 계획서 목표 | 사람 정답 테스트 (건수, 최빈값 기준) | 자동 정답 테스트 (건수, 최빈값 기준) |
+|---|---|---|---|
+| 내 차 신호 색 | 80% 이상 | 88건, 31.8% ('green') | 168건, 67.9% ('green') |
+| 진입 순서 | 70% 이상 | 75건, 60.0% ('me') | 54건, **98.1%** ('me') |
+
+- 자동 정답은 '과실 적은 쪽 = 내 차' 규칙 때문에 진입 순서가 거의 다 '내가 먼저'가 된다(과실 적은 차가 대개 먼저 진입). 그래서 자동 정답으로는 진입 순서 성능을 판단할 수 없다 → 사람 정답으로 채점.
+- 사람 정답은 신호등 없는 교차로('신호등 없음' → `no_signal`)와 자동 정답이 없는 유형도 포함한다.
+- 채점: `python evaluate_situation.py --pred <예측> --split test --gold human` (사람 정답), `--gold auto` (자동 정답).
+
+## 수작업 검토 결과 (평가자 1명)
+
+- 영상 160개(개발 60, 테스트 100)를 사람이 보고 내 차 신호와 진입 순서를 표시했다(`평가자1.xlsx`). 평가자는 1명으로 진행하고, 필요하면 평가자 2를 추가한다(`manual_agreement.py`가 자동으로 kappa까지 계산).
+- 판단 불가·안 보임: 신호 20건(12.5%), 진입 순서 39건(24.4%).
+- 자동 정답과의 일치율(설명서 규칙, answer_key.csv): 신호 55.4%, 진입 순서 63.6% → '내 차' 규칙을 과실 적은 쪽으로 바꾸면 신호 80.9%, 진입 순서 81.8%.
+- 결과 파일: `manual_review/agreement_report.md`, `disagreements.csv`, `human_labels.csv` (GitHub에 올리지 않음).
 
 ---
 
@@ -501,19 +532,19 @@ write_predictions("predictions/proposed_dev_seed1.csv", dev.video_names, type_pr
 
 ## 라벨 공간에서 확인한 것
 
-- 유효 조합은 학습 세트(4,210개) 기준 **115개**다. 계획서의 114개와 1개 차이 (계획서는 개발 세트를 떼기 전 기준이고, 요소 값 오류 영상을 추가로 뺀 것으로 보임).
+- 유효 조합은 v1 학습 세트(4,210개) 기준 **115개**다. 계획서의 114개와 1개 차이 (계획서는 개발 세트를 떼기 전 기준이고, 요소 값 오류 영상을 추가로 뺀 것으로 보임).
 - 개발 세트 450개 중 449개가 유효 조합 표 안에 있고, 모두 유형이 맞다.
 - 테스트 세트에서 표 밖의 조합은 2개, 학습에 없는 유형(0번)은 4개다. 어떤 모델도 맞힐 수 없는 영상이다.
 
 ## 시험
 
-노트북에서 가져온 프레임 33개로 3가지 resize 방식, 8장 추출, 신호·진입 순서 라벨을 확인했다. 영상 1개 읽는 데 0.03~0.1초. 가짜 확률로 `write_predictions()` → `evaluate.py` 연결도 확인했다. 노트북(PyTorch CPU)에서 `DataLoader`에 넣어 `torch.Size([4, 16, 3, 224, 224])`와 유형 인덱스 텐서가 나오는 것을 확인했다(10/28).
+노트북에서 가져온 프레임 33개로 3가지 resize 방식, 8장 추출, 신호·진입 순서 라벨을 확인했다. 영상 1개 읽는 데 0.03~0.1초. 가짜 확률로 `write_predictions()` → `evaluate.py` 연결도 확인했다. 노트북(PyTorch CPU)에서 `DataLoader`에 넣어 `torch.Size([4, 16, 3, 224, 224])`와 유형 인덱스 텐서가 나오는 것을 확인했다.
 
 ---
 
 # 데이터 통계 그림 (make_figures.py, figures 폴더)
 
-11주차 멘토링 자료와 최종보고서 4장에 넣을 그림. `pip install matplotlib` 후 `python make_figures.py`로 다시 만든다.
+멘토링 자료와 최종보고서에 넣을 그림. `pip install matplotlib` 후 `python make_figures.py`로 다시 만든다.
 
 | 그림 | 내용 | 핵심 |
 |---|---|---|
@@ -536,7 +567,7 @@ write_predictions("predictions/proposed_dev_seed1.csv", dev.video_names, type_pr
 |---|---|
 | 코드 `.py`, `run_b3.bat`, `b3_official/` | 영상·zip, `frames/` (약 2GB, 팀 공유 드라이브) |
 | `README.md`, `PREDICTION_FORMAT.md`, `requirements*.txt` | `labels.csv`, `situation_labels.csv` (AI Hub 라벨에서 나옴) |
-| 공통 설정: `label_space.json`, `type_table.csv`, `confusable_groups.csv`, `situation_types.csv`, `splits/v1/*` | `runs/`, `predictions/`, `results/`, `figures/`, `*.pt` (산출물) |
+| 공통 설정: `label_space.json`, `type_table.csv`, `confusable_groups.csv`, `situation_types.csv`, `splits/v1/*`, `splits/v2/*` | `runs/`, `predictions/`, `results/`, `figures/`, `*.pt` (산출물) |
 | `manual_review/review_list.csv`와 `.py` 3개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
 
 - 공통 설정 파일은 작고(영상 ID·번호표만 담음) 팀 전원이 같은 번호와 같은 분할을 써야 하므로 함께 올린다. 팀에서 다르게 정하면 이 파일들은 공유 드라이브로 옮긴다.
