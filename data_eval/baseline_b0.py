@@ -24,7 +24,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", required=True, choices=["dev", "test"])
     ap.add_argument("--labels", default=os.path.join(HERE, "labels.csv"))
-    ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v1"))
+    ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v2"))
     ap.add_argument("--outdir", default=os.path.join(HERE, "predictions"))
     args = ap.parse_args()
 

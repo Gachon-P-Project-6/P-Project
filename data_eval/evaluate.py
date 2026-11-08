@@ -105,7 +105,7 @@ def evaluate_predictions(pred_path, split, labels_path=None, splits_dir=None, ty
                          confusable_path=None, video_info_path=None, rare_threshold=30, quiet=False):
     """예측 파일 하나를 채점해 {overall, subsets, items, train_count}를 돌려준다 (다른 코드에서 불러 쓰기용)"""
     labels_path = labels_path or os.path.join(HERE, "labels.csv")
-    splits_dir = splits_dir or os.path.join(HERE, "splits", "v1")
+    splits_dir = splits_dir or os.path.join(HERE, "splits", "v2")
     type_table_path = type_table_path or os.path.join(HERE, "type_table.csv")
     confusable_path = confusable_path or os.path.join(HERE, "confusable_groups.csv")
     video_info_path = video_info_path or os.path.join(HERE, "frames", "video_info.csv")
@@ -189,7 +189,7 @@ def main():
     ap.add_argument("--pred", required=True)
     ap.add_argument("--split", required=True, choices=["dev", "test", "train"])
     ap.add_argument("--labels", default=os.path.join(HERE, "labels.csv"))
-    ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v1"))
+    ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v2"))
     ap.add_argument("--type-table", default=os.path.join(HERE, "type_table.csv"))
     ap.add_argument("--confusable", default=os.path.join(HERE, "confusable_groups.csv"))
     ap.add_argument("--video-info", default=os.path.join(HERE, "frames", "video_info.csv"))

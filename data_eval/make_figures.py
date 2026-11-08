@@ -1,7 +1,7 @@
 """
 M1 데이터·평가 - 데이터 통계 그림 (make_figures.py)
 
-11주차 멘토링 자료와 최종보고서 4장(과제 수행 내용)에 넣을 그림을 만든다.
+멘토링 자료와 최종보고서(과제 수행 내용)에 넣을 그림을 만든다.
   fig1_split.png       교차로 종류별 학습/개발/테스트 영상 수
   fig2_type_tail.png   사고 유형별 학습 영상 수 (희소 유형이 많은 긴 꼬리 분포)
   fig3_rate.png        과실비율(A) 분포
@@ -71,12 +71,12 @@ def main():
     labels = {r["video_name"]: r for r in read_csv(os.path.join(HERE, "labels.csv"))}
     split_of = {}
     for s in ("train", "dev", "test"):
-        for r in read_csv(os.path.join(HERE, "splits", "v1", f"{s}.csv")):
+        for r in read_csv(os.path.join(HERE, "splits", "v2", f"{s}.csv")):
             split_of[r["video_name"]] = s
     rows = [dict(labels[n], split=s) for n, s in split_of.items()]
     by = {s: [r for r in rows if r["split"] == s] for s in ("train", "dev", "test")}
     train_cnt = collections.Counter(int(r["type"]) for r in by["train"])
-    md = ["# 데이터 통계 그림", "", "`python make_figures.py`로 다시 만들 수 있다. 분할은 splits/v1 기준.", ""]
+    md = ["# 데이터 통계 그림", "", "`python make_figures.py`로 다시 만들 수 있다. 분할은 splits/v2 기준 (중복 정리).", ""]
 
     # ---------------- fig1: 교차로 종류별 분할
     places = list(PLACE_NAME)
@@ -129,7 +129,7 @@ def main():
            f"- 학습 세트의 사고 유형 {len(counts)}개 중 **{rare_types}개가 학습 영상 30건 미만**인 희소 유형이다.",
            f"- 가장 많은 10개 유형이 학습 영상의 {100 * top10:.1f}%를 차지한다. 최다 {counts[0]}건, 최소 {counts[-1]}건.",
            f"- 테스트 645건 중 희소 유형 영상은 {rare_test}건({100 * rare_test / len(by['test']):.1f}%)이다. "
-           "(계획서의 88건·13.6%는 개발 세트를 떼기 전 AI Hub 학습 세트 전체로 센 값이라 1건 차이가 난다.)", ""]
+           "(계획서의 88건·13.6%는 중복 정리 전 AI Hub 학습 세트 전체로 센 값이다. v2는 중복 사본을 빼서 학습 영상이 줄었기 때문에 30건 미만 유형이 늘었다.)", ""]
 
     # ---------------- fig3: 과실비율 분포
     allrows = by["train"] + by["dev"] + by["test"]
@@ -199,8 +199,8 @@ def main():
         md.append(f"| {t} | " + " | ".join(f"{table[k][i]:.1f}%" for k in range(3)) + " |")
     md += ["", "- 1인칭 비율은 세 세트 모두 약 85%로 비슷하다. 학습 데이터와 평가 데이터의 성격이 크게 다르지 않다.",
            "- 야간은 프레임 밝기로 자동 분류한 값이며, 전체 오류는 약 2%로 추정한다(README 참고).",
-           "- 헷갈리는 유형은 신호 색·진입 순서만 다른 유형 묶음(13개 묶음, 37개 유형)에 속하는 영상이다. "
-           "정의가 계획서(37%)와 다를 수 있다.", ""]
+           "- 헷갈리는 유형은 신호 색·진입 순서만 다른 유형 묶음(13개 묶음, 38개 유형)에 속하는 영상이다. "
+           "테스트 기준 38.1%로 계획서(37%)와 거의 같다.", ""]
 
     with open(os.path.join(OUT, "summary.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(md) + "\n")

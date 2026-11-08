@@ -5,7 +5,7 @@ AI Hub 공식 모델은 4개 요소(사고 장소, 장소 특징, A 진행, B �
 조합해서 사고 유형을 정한다. 이 스크립트는 그중 요소 1개를 학습한다. 4번 돌린 뒤 combine.py로 합친다.
 
 공정한 비교를 위해 M2(제안 방법)와 같은 VideoMAE, 같은 전처리, 같은 학습 예산을 쓴다.
-예산(에폭, 학습률 탐색 범위)은 10주차 1차 점검에서 팀이 정한 값으로 맞춘다.
+예산(에폭, 학습률 탐색 범위)은 팀이 정한 값으로 맞춘다.
 
 필요한 것 (GPU PC):
     pip install torch --index-url https://download.pytorch.org/whl/cu121   (CUDA 버전에 맞게)
@@ -18,7 +18,7 @@ AI Hub 공식 모델은 4개 요소(사고 장소, 장소 특징, A 진행, B �
     python b3_official/train_element.py --element b --frames frames --seed 1
 
     먼저 시험: --limit 64 --epochs 1   (영상 64개로 1에폭, 코드가 도는지만 확인)
-    테스트 예측: 12/1 이후 --predict-test 를 붙여서 저장된 best 모델로 테스트 확률을 만든다.
+    테스트 예측: 모든 방법을 확정한 뒤 --predict-test 를 붙여서 저장된 best 모델로 테스트 확률을 만든다.
                  (python b3_official/train_element.py --element place --seed 1 --predict-only --predict-test)
 
 결과:
@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--element", required=True, choices=["place", "feature", "a", "b"])
     ap.add_argument("--frames", default=os.path.join(ROOT, "frames"))
     ap.add_argument("--labels", default=os.path.join(ROOT, "labels.csv"))
-    ap.add_argument("--splits", default=os.path.join(ROOT, "splits", "v1"))
+    ap.add_argument("--splits", default=os.path.join(ROOT, "splits", "v2"))
     ap.add_argument("--out", default=os.path.join(ROOT, "runs", "b3"))
     ap.add_argument("--checkpoint", default="MCG-NJU/videomae-base-finetuned-kinetics",
                     help="사전학습 가중치 (SSv2: MCG-NJU/videomae-base-finetuned-ssv2). M2와 같은 것을 쓴다.")

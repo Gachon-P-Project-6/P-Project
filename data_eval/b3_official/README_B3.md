@@ -11,10 +11,10 @@
 
 ## 공정한 비교 조건 (계획서 6.1)
 
-- 입력: 같은 프레임(`frames/`, 영상당 16장), 같은 분할(`splits/v1`), 같은 전처리(224×224, 좌우 반전 없음, 밝기·대비 증강)
+- 입력: 같은 프레임(`frames/`, 영상당 16장), 같은 분할(`splits/v2`), 같은 전처리(224×224, 좌우 반전 없음, 밝기·대비 증강)
 - 모델: M2(제안 방법)와 **같은 VideoMAE 사전학습 가중치** (`--checkpoint`)
-- 예산: 4개 모델 **각각** M2와 같은 에폭 수·학습률 탐색 범위. 10주차 1차 점검에서 팀이 정한 값으로 `--epochs`, `--lr`을 맞춘다.
-- 모델 선택: 개발 세트 정확도가 가장 높은 에폭. 테스트는 12/1 이후 한 번만.
+- 예산: 4개 모델 **각각** M2와 같은 에폭 수·학습률 탐색 범위. 팀이 정한 값으로 `--epochs`, `--lr`을 맞춘다.
+- 모델 선택: 개발 세트 정확도가 가장 높은 에폭. 테스트는 모든 방법을 확정한 뒤 한 번만.
 
 ## 실행 (GPU PC에서, m1_데이터평가 폴더 기준)
 
@@ -49,7 +49,7 @@ python b3_official/combine.py --split dev --seed 1
 python evaluate.py --pred predictions/b3_dev_seed1.csv --split dev --out results/b3_dev_seed1
 ```
 
-### 5. 테스트 (12/1 이후, 모든 방법 확정 후 한 번만)
+### 5. 테스트 (모든 방법 확정 후 한 번만)
 ```
 python b3_official/train_element.py --element place --seed 1 --predict-only --predict-test
 (feature, a, b도 같은 방법)
@@ -66,10 +66,10 @@ python evaluate.py --pred predictions/b3_test_seed1.csv --split test --out resul
 
 ## 예상 시간
 
-VideoMAE-base, 학습 영상 4,210개, 10에폭 기준으로 12GB GPU에서 요소 하나에 수 시간이 걸릴 수 있다 (실측 전 추정). 시험 실행(2단계)에서 1에폭 시간을 재고 전체 일정을 다시 계산한다.
+VideoMAE-base, 학습 영상 3,797개(v2), 10에폭 기준으로 12GB GPU에서 요소 하나에 수 시간이 걸릴 수 있다 (실측 전 추정). 시험 실행(2단계)에서 1에폭 시간을 재고 전체 일정을 다시 계산한다.
 
 ## 참고
 
-- **실행 확인 (10/28, 노트북 CPU):** 영상 8개, 1에폭으로 학습부터 확률 저장까지 정상 동작했다(0.6분). GPU PC에서도 2단계 시험 실행을 먼저 해서 1에폭 시간을 잰다.
+- **실행 확인 (노트북 CPU):** 영상 8개, 1에폭으로 학습부터 확률 저장까지 정상 동작했다(0.6분). GPU PC에서도 2단계 시험 실행을 먼저 해서 1에폭 시간을 잰다.
 - **VideoMAE 가중치 보정:** 최신 transformers(5.x)는 저장 파일의 어텐션 bias(`q_bias`, `v_bias`)를 불러오지 못한다(불러오기 표에 UNEXPECTED / MISSING으로 나옴). `train_element.py`는 불러온 직후 `videomae_utils.fix_videomae_qv_bias()`로 12개 층을 모두 보정한다. 실행 중 `[videomae] 어텐션 bias 보정: 12/12개 층`이 나오면 정상이다. **M2(제안 방법)와 B1·B4도 같은 보정을 해야 공정한 비교가 된다.**
 - 사전학습 가중치는 기본값 Kinetics-400(`MCG-NJU/videomae-base-finetuned-kinetics`)이다. M2가 SSv2를 쓰면 `--checkpoint MCG-NJU/videomae-base-finetuned-ssv2`로 맞춘다.

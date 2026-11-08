@@ -51,6 +51,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ELEMENTS = ("place", "feature", "a_progress", "b_progress")
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)   # VideoMAE 기본 정규화 (ImageNet)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+SPLIT_VERSION = "v2"   # 학습·개발·테스트 분할. v2 = 중복 영상 정리. 유형 번호표(label_space.json)는 v1 기준 그대로 쓴다
 IGNORE = -100   # 정답이 없거나 학습에 없던 값 (PyTorch CrossEntropyLoss의 ignore_index 기본값과 같음)
 
 
@@ -77,6 +78,7 @@ class LabelSpace:
     @classmethod
     def build(cls, labels_path=None, splits_dir=None, type_table=None):
         labels = {r["video_name"]: r for r in read_csv(labels_path or os.path.join(HERE, "labels.csv"))}
+        # 번호표는 v1 학습 세트 기준으로 고정 (v2에서 바꾸면 모든 모델의 유형 번호가 어긋남)
         train = [labels[r["video_name"]] for r in read_csv(os.path.join(splits_dir or os.path.join(HERE, "splits", "v1"), "train.csv"))]
         table = {int(r["type"]): int(r["rate_A"]) for r in read_csv(type_table or os.path.join(HERE, "type_table.csv"))}
         types = sorted({int(r["type"]) for r in train})
@@ -151,7 +153,7 @@ class ClipDataset:
         self.ls = label_space or LabelSpace.load()
         self.frames_dir = frames_dir or os.path.join(HERE, "frames")
         labels = {r["video_name"]: r for r in read_csv(labels_path or os.path.join(HERE, "labels.csv"))}
-        names = [r["video_name"] for r in read_csv(os.path.join(splits_dir or os.path.join(HERE, "splits", "v1"), f"{split}.csv"))]
+        names = [r["video_name"] for r in read_csv(os.path.join(splits_dir or os.path.join(HERE, "splits", SPLIT_VERSION), f"{split}.csv"))]
         if limit:
             names = random.Random(seed).sample(names, min(limit, len(names)))
         self.rows = [labels[n] for n in names]
