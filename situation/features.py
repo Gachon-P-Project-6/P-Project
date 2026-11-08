@@ -66,13 +66,58 @@ class VideoDet:
         self.flow = np.array([fl.get(i, [0.0, 0.0, 0.0, 0.0]) for i, _, _ in self.frames], dtype=float)
         self.has_flow = bool(fl)
 
-    def tracks(self):
+    def tracks(self, merge=True):
         tr = collections.defaultdict(list)
         for k, (i, t, bs) in enumerate(self.frames):
             for b in bs:
                 if b["cls"] in MOVERS and b["tid"] >= 0:
                     tr[b["tid"]].append((k, i, t, b))
+        if merge:
+            tr = merge_fragments(tr)
         return tr
+
+
+MERGE_GAP = 5     # 프레임 (5fps 기준 1초)
+MERGE_IOU = 0.3   # 앞 조각 예상 위치와 뒤 조각 첫 박스의 최소 IoU
+
+
+def merge_fragments(tr):
+    """(11/9 추가) 추적이 끊겨 같은 차가 여러 ID로 나뉜 조각을 잇는다.
+    앞 조각이 끝나고 MERGE_GAP 프레임 안에 시작한 뒤 조각이, 앞 조각의 마지막 박스를 속도대로 옮긴 자리와
+    IoU 0.3 이상 겹치고 크기가 0.5~2배이면 같은 차로 본다. 이은 조각의 박스는 tid를 앞 조각 id로 바꾼다.
+    상대 차가 두 조각 이상으로 나뉜 1인칭 영상이 37%였다."""
+    segs = sorted(tr.items(), key=lambda x: x[1][0][0])
+    root, has_next = {}, set()
+    for tid, obs in segs:
+        k0, b0 = obs[0][0], obs[0][3]
+        best, best_iou = None, MERGE_IOU
+        for aid, aobs in segs:
+            ka = aobs[-1][0]
+            if aid == tid or aid in has_next or not (0 < k0 - ka <= MERGE_GAP) or aobs[0][3]["cls"] != b0["cls"]:
+                continue
+            last = aobs[-1][3]["box"]
+            if len(aobs) >= 2:
+                prev = aobs[-2][3]["box"]
+                step = max(1, aobs[-1][0] - aobs[-2][0])
+                d = [(l - p) / step * (k0 - ka) for l, p in zip(last, prev)]
+                last = tuple(l + x for l, x in zip(last, d))
+            r = b0["area"] / (aobs[-1][3]["area"] + 1e-9)
+            u = C.iou(last, b0["box"])
+            if 0.5 <= r <= 2 and u > best_iou:
+                best, best_iou = aid, u
+        if best is not None:
+            has_next.add(best)
+            root[tid] = root.get(best, best)
+    out = collections.defaultdict(list)
+    for tid, obs in segs:
+        rid = root.get(tid, tid)
+        for o in obs:
+            o[3]["tid"] = rid
+            o[3].setdefault("tid0", tid)
+        out[rid].extend(obs)
+    for rid in out:
+        out[rid].sort(key=lambda o: o[0])
+    return out
 
 
 def collision_time(v):
@@ -194,7 +239,27 @@ def track_features(v, obs, tc):
             "cp_vx_comp": slope(t[pre], cx_comp[pre]) if pre.sum() >= 2 else slope(t, cx_comp),
             "cp_vx_late": slope(t[late], cx[late]),
             "cp_growth": math.log((area[pre].max() if pre.any() else area.max()) / (area[0] + 1e-6) + 1e-6),
-            "cp_curv": curv, "cp_dur": t[-1] - t[0], "cp_cls": MOVERS[obs[0][3]["cls"]]}
+            "cp_curv": curv, "cp_dur": t[-1] - t[0], "cp_cls": MOVERS[obs[0][3]["cls"]],
+            **shape_features(v, obs, t, tc)}
+
+
+def shape_features(v, obs, t, tc):
+    """(11/9 추가) 충돌 무렵 상대 박스 모양. 옆면이 보이면 가로로 길고(가로세로비 큼), 화면 옆에서 들이받으면 가장자리에 붙는다.
+    진입 순서 학습 교차 예측 66.9% → 68.8% (아래 내 차 속도 특징과 함께)"""
+    B = np.array([o[3]["box"] for o in obs])
+    ar = (B[:, 2] - B[:, 0]) * v.W / np.maximum((B[:, 3] - B[:, 1]) * v.H, 1)
+    near = (t >= tc - 1) & (t <= tc + 0.2)
+    if not near.any():
+        near = np.abs(t - tc) == np.abs(t - tc).min()
+    pre = t <= tc
+    j = int(np.argmin(np.abs(t - tc)))
+    def slope(x, y):
+        return float(np.polyfit(x, y, 1)[0]) if len(x) >= 2 and np.ptp(x) > 0 else float("nan")
+    return {"cp_ar_tc": float(np.median(ar[near])), "cp_ar_first": float(ar[0]),
+            "cp_ar_max": float(ar[pre].max() if pre.any() else ar.max()), "cp_ar_slope": slope(t[pre], ar[pre]),
+            "cp_w_tc": float(B[j, 2] - B[j, 0]), "cp_h_tc": float(B[j, 3] - B[j, 1]), "cp_y2_tc": float(B[j, 3]),
+            "cp_x1_tc": float(B[j, 0]), "cp_x2_tc": float(B[j, 2]), "cp_edge_tc": float(min(B[j, 0], 1 - B[j, 2])),
+            "cp_vy_late": slope(t[near], B[near, 3])}
 
 
 def ego_motion(v, kc):
@@ -209,7 +274,50 @@ def ego_motion(v, kc):
             "yaw_absmax": float(np.abs(cum).max()), "yaw_pos": float(dx[dx > 0].sum()), "yaw_neg": float(dx[dx < 0].sum()),
             "speed_pre": float(mag[pre_mv].mean()) if pre_mv else float("nan"),
             "speed_min_pre": float(mag[pre3].min()) if pre3 else float("nan"),
-            "expand_pre": float(exp[pre_mv].mean()) if pre_mv else float("nan")}
+            "expand_pre": float(exp[pre_mv].mean()) if pre_mv else float("nan"),
+            **speed_profile(v, tc)}
+
+
+def speed_profile(v, tc):
+    """(11/9 추가) 충돌 전 내 차 속도 변화. 먼저 들어간 차는 속도를 유지하고, 늦게 들어간 차는 줄였다가 들어가는 경우가 많다"""
+    mag = v.flow[:, 2]
+    def m(t0, t1):
+        ks = window(v, t0, t1)
+        return float(mag[ks].mean()) if ks else float("nan")
+    s3, s1 = m(tc - 3, tc - 2), m(tc - 1, tc - 0.2)
+    ks = window(v, tc - 4, tc)
+    return {"spd_m3": s3, "spd_m1": s1, "spd_0": m(tc - 0.2, tc + 0.2), "spd_ratio": s1 / (s3 + 1e-3),
+            "t_spd_min": float(v.t[ks][np.argmin(mag[ks])] - tc) if ks else float("nan")}
+
+
+def pov_features(v, tc):
+    """(11/9 추가) 시점(1인칭/3인칭) 판별용. 3인칭은 대부분 다른 차 블랙박스라 카메라가 움직이지만,
+    충돌 순간 카메라가 흔들리지 않고, 충돌 뒤 급정거하지 않고, 화면에서 가장 큰 차가 작다."""
+    near = set(window(v, tc - 2, tc + 1))
+    pair, pair_area, amax, n_big = 0.0, 0.0, 0.0, []
+    for k, (_, t, bs) in enumerate(v.frames):
+        mv = [b for b in bs if b["cls"] in MOVERS and 0.002 < b["area"] < 0.7]
+        if mv:
+            amax = max(amax, max(b["area"] for b in mv))
+        if k in near:
+            n_big.append(sum(b["area"] > 0.01 for b in mv))
+            for i in range(len(mv)):
+                for j in range(i + 1, len(mv)):
+                    u = C.iou(mv[i]["box"], mv[j]["box"])
+                    if u > pair:
+                        pair, pair_area = u, mv[i]["area"] + mv[j]["area"]
+    dy, mag = v.flow[:, 1], v.flow[:, 2]
+    def m(t0, t1):
+        ks = window(v, t0, t1)
+        return float(np.mean(mag[ks])) if ks else float("nan")
+    w = window(v, tc - 0.5, tc + 0.5)
+    dmag = np.abs(np.diff(mag))
+    return {"pv_pair_iou": pair, "pv_pair_area": pair_area, "pv_area_max": amax,
+            "pv_n_big": float(np.mean(n_big)) if n_big else float("nan"),
+            "pv_shake": float(np.abs(dy[w]).max() / (np.median(np.abs(dy)) + 1e-3)) if w else float("nan"),
+            "pv_jump": float(dmag[max(0, min(w) - 1):max(w)].max() / (np.median(dmag) + 1e-3)) if w and len(dmag) and max(w) > 0 else float("nan"),
+            "pv_post_ratio": m(tc + 0.5, tc + 2) / (m(tc - 2, tc - 0.5) + 1e-3),
+            "pv_dy_std": float(np.std(dy)), "pv_mag_std": float(np.std(mag)), "pv_mag_mean": float(np.mean(mag))}
 
 
 def fit_picker(X, y):
@@ -292,7 +400,9 @@ def main():
              "ego": party.get(name, {}).get("ego", ""), "type": labels.get(name, {}).get("type", ""),
              "t_c": tc, "frame_c": v.frames[kc][0], "coll_score": d["coll"][0], "coll_area": d["coll"][1],
              "coll_jerk": d["coll"][2], "has_flow": int(v.has_flow), "n_cands": len(d["cands"]),
-             "cp_track": cp if cp is not None else "", "cp_truth": d["truth"] if d["truth"] is not None else "",
+             "cp_track": cp if cp is not None else "",
+             "cp_track_ids": "|".join(map(str, sorted({o[3]["tid0"] for o in d["tr"][cp]}))) if cp is not None else "",
+             "cp_truth": d["truth"] if d["truth"] is not None else "",
              "cp_truth_iou": round(d["tiou"], 3)}
         # (a) 신호등
         t_in = ego_entry_time(v)
@@ -315,6 +425,8 @@ def main():
             r["cp_center_minus_entry"] = f["cp_dt_center"] - r["ego_entry_dt"] if t_in is not None else float("nan")
         # (d) 내 차 움직임
         r.update(ego_motion(v, kc))
+        # (e) 시점 판별용
+        r.update(pov_features(v, tc))
         out_rows.append(r)
 
     cols = list(dict.fromkeys(k for r in out_rows for k in r))

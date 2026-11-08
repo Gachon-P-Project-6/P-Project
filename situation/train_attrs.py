@@ -11,7 +11,10 @@ features.csv의 규칙 특징으로 속성 4개를 LightGBM(깊이 ≤ 4)으로 
 --ego-rule B를 주면 예전 가정(1인칭 촬영 차량 = 항상 B)으로 정답을 만든다. 두 가정의 정확도를 비교하는 용도.
 
 학습: 학습 세트 1인칭 영상. 이름 묶음 단위 5겹으로 교차 예측해 온도를 맞추고, 학습 전체로 최종 모델을 만든다.
-근거가 없으면 'unknown'(균등 확률): 신호등 3프레임 미만 / 횡단보도 미탐지 또는 상대 트랙 없음 / 상대 트랙 없음 / 광류 없음.
+예측 시점(viewpoint.py, 11/9부터)이 3인칭이면 모든 속성이 'unknown'이다. 비교용으로 --viewpoint label을 주면 라벨 시점을 쓴다.
+근거가 없으면 'unknown'(균등 확률): 신호등 3프레임 미만 / (진입 순서) 확신도 문턱 미만 / 상대 트랙 없음 / 광류 없음.
+진입 순서는 처음에 '횡단보도 탐지 + 상대 트랙'을 근거로 썼는데, 횡단보도가 없는 영상의 정확도가 오히려 높았다(11/9 진단: 69.4% 대 64.8%).
+그래서 확신도 문턱으로 보류를 정한다. 문턱은 학습 교차 예측에서 덮인 정확도가 CONF_GATE 이상이 되는 가장 낮은 값이다.
 채점은 'unknown'을 뺀 덮인 정확도와 커버리지를 짝으로 본다.
 
 사용법 (P-Project 폴더에서, features.py를 돌린 뒤):
@@ -36,8 +39,9 @@ ATTRS = {
 SIGNAL = {"green": "green", "green_left": "green_left", "red": "red", "yellow": "yellow"}
 FLIP = {"first": "later", "later": "first", "simultaneous": "simultaneous"}
 MIRROR = {"left": "right", "right": "left", "opposite": "opposite"}
-META = {"video_name", "split", "fold", "pov", "ego", "type", "cp_track", "cp_truth", "cp_truth_iou", "frame_c"}
+META = {"video_name", "split", "fold", "pov", "ego", "type", "cp_track", "cp_track_ids", "cp_truth", "cp_truth_iou", "frame_c"}
 NFOLD = 5
+CONF_GATE = {"my_entry": 0.72}   # 목표 덮인 정확도 (설계 0.70 + 여유 0.02)
 
 
 def targets(att, ego):
@@ -57,7 +61,7 @@ def has_evidence(r, attr):
     if attr == "my_signal":
         return f("light_all_n") and float(r["light_all_n"]) >= 3
     if attr == "my_entry":
-        return r["has_crosswalk"] == "1" and r["cp_track"] != ""
+        return r["has_flow"] == "1"   # 나머지는 확신도 문턱 (CONF_GATE)
     if attr == "other_direction":
         return r["cp_track"] != ""
     return r["has_flow"] == "1"
@@ -96,6 +100,8 @@ def main():
     ap.add_argument("--features", default=os.path.join(C.HERE, "features.csv"))
     ap.add_argument("--attr-table", default=os.path.join(C.HERE, "attribute_table.csv"))
     ap.add_argument("--ego-rule", choices=["party", "B"], default="party")
+    ap.add_argument("--viewpoint", default=os.path.join(C.HERE, "out", "viewpoint.csv"),
+                    help="viewpoint.py 결과. 'label'이면 라벨 시점을 씀 (설계 A7 오라클 비교용)")
     ap.add_argument("--out", default=os.path.join(C.HERE, "out"))
     ap.add_argument("--models", default=os.path.join(C.HERE, "models"))
     args = ap.parse_args()
@@ -110,7 +116,13 @@ def main():
         r["_k"] = C.group_fold(r["video_name"], NFOLD)
     is_train = np.array([r["split"] == "train" for r in rows])
     is_dev = np.array([r["split"] == "dev" for r in rows])
-    print(f"영상 {len(rows)}개, 특징 {len(feat_cols)}개, 정답 가정: {'party.py (촬영 차량 A/B)' if args.ego_rule == 'party' else '촬영 차량 = 항상 B'}\n")
+    # 속성을 낼지는 예측 시점으로 정한다 (설계: 시점 라벨은 입력이 아님). 학습 정답은 라벨 1인칭 영상에서만 만든다.
+    vp = ({r["video_name"]: r["pov"] for r in rows} if args.viewpoint == "label"
+          else {r["video_name"]: r["pred"] for r in C.read_csv(args.viewpoint)})
+    for r in rows:
+        r["_vp"] = vp.get(r["video_name"], "")
+    print(f"영상 {len(rows)}개, 특징 {len(feat_cols)}개, 정답 가정: {'party.py (촬영 차량 A/B)' if args.ego_rule == 'party' else '촬영 차량 = 항상 B'}, "
+          f"시점: {'라벨 (오라클)' if args.viewpoint == 'label' else '예측 (viewpoint.py)'}\n")
 
     os.makedirs(args.models, exist_ok=True)
     probs = {a: np.full((len(rows), len(cl)), 1 / len(cl)) for a, cl in ATTRS.items()}
@@ -118,7 +130,7 @@ def main():
     summary = []
     for a, classes in ATTRS.items():
         y_all = np.array([classes.index(r["_t"][a]) if r["_t"][a] in classes else -1 for r in rows])
-        ev = np.array([r["pov"] == "1" and has_evidence(r, a) for r in rows])
+        ev = np.array([r["_vp"] == "1" and has_evidence(r, a) for r in rows])
         lab = (y_all >= 0) & is_train
         # 교차 예측 (학습 세트)
         oof = np.full((len(rows), len(classes)), np.nan)
@@ -136,10 +148,22 @@ def main():
 
         p = np.where(is_train[:, None], oof, final.predict(X_all))
         p = soften(np.nan_to_num(p, nan=1 / len(classes)), T)
+        if a in CONF_GATE:
+            cf, ok = p.max(1), lab & ev
+            right = p.argmax(1) == y_all
+            q = next((q for q in np.arange(0.35, 0.951, 0.01)
+                      if (ok & (cf >= q)).sum() >= 30 and right[ok & (cf >= q)].mean() >= CONF_GATE[a]), 0.95)
+            ev = ev & (cf >= q)
+            gate_msg = f"  (확신도 문턱 {q:.2f}: 학습 교차 예측 덮인 정확도 {CONF_GATE[a]:.0%} 이상이 되는 가장 낮은 값)"
+            with open(os.path.join(args.models, f"attr_{a}.json"), "w", encoding="utf-8") as f:   # 추론 때 같은 문턱을 쓰도록 저장
+                json.dump({"classes": classes, "temperature": T, "features": feat_cols, "ego_rule": args.ego_rule,
+                           "min_confidence": round(float(q), 2)}, f, ensure_ascii=False)
         probs[a] = np.where(ev[:, None], p, 1 / len(classes))
         unknown[a] = ~ev
 
         print(f"[{a}]  클래스 {classes}  온도 {T:.2f}")
+        if a in CONF_GATE:
+            print(gate_msg)
         for sname, msk in (("학습(교차)", is_train), ("개발", is_dev)):
             scored = msk & (y_all >= 0)
             cov = (scored & ev).sum() / max(1, scored.sum())
@@ -169,11 +193,12 @@ def main():
             for i, r in enumerate(rows):
                 if r["split"] != sname:
                     continue
-                first = r["pov"] == "1"
-                rec = {"video_name": r["video_name"], "viewpoint": int(r["pov"]) if r["pov"] else None,
+                first = r["_vp"] == "1"
+                rec = {"video_name": r["video_name"], "viewpoint": int(r["_vp"]) if r["_vp"] else None,
                        "collision": {"frame": int(r["frame_c"]), "time_s": float(r["t_c"]),
                                      "confidence": round(min(1.0, float(r["coll_score"]) / 1.5), 3)},
                        "counterpart": ({"track_id": int(r["cp_track"]),
+                                        "track_ids": [int(x) for x in r["cp_track_ids"].split("|")] if r.get("cp_track_ids") else [int(r["cp_track"])],
                                         "category": ["vehicle", "two-wheeled-vehicle", "bike"][int(float(r["cp_cls"]))]}
                                        if r["cp_track"] != "" else None),
                        "attributes": {a: {"probs": {c: round(float(x), 3) for c, x in zip(cl, probs[a][i])},

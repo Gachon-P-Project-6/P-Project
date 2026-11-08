@@ -11,3 +11,4 @@ features*.csv
 out/
 models/
 det_track_only/
+det_gt/

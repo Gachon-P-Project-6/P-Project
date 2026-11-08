@@ -12,7 +12,7 @@ M3 상황 추출 - 촬영 차량(A/B) 판별 (ego_model.py)
     python situation/ego_model.py
 결과:
     situation/models/ego.txt, ego.json        LightGBM 모델과 온도
-    situation/out/ego_{train,dev}.csv          video_name, p_A (1인칭만)
+    situation/out/ego_{train,dev}.csv          video_name, p_A (학습·개발 전체, 정답은 1인칭만)
     situation/out/ego_type_prior.csv           유형별 촬영 차량 A/B 수와 p_A (학습 세트)
 """
 import argparse, csv, json, os
@@ -32,7 +32,8 @@ def main():
     ap.add_argument("--models", default=os.path.join(C.HERE, "models"))
     args = ap.parse_args()
 
-    rows = [r for r in C.read_csv(args.features) if r["pov"] == "1" and r["split"] in ("train", "dev")]
+    # 학습은 라벨 1인칭(ego A/B)만, 출력은 학습·개발 전체 (실제 영상에서는 예측 시점이 1인칭이면 이 확률을 씀)
+    rows = [r for r in C.read_csv(args.features) if r["split"] in ("train", "dev")]
     feat_cols = [c for c in rows[0] if c not in META]
     X = np.array([[float(r[c]) if r[c] != "" else np.nan for c in feat_cols] for r in rows])
     y = np.array([CLASSES.index(r["ego"]) if r["ego"] in CLASSES else -1 for r in rows])
@@ -63,7 +64,7 @@ def main():
         rank = np.empty(len(order)); rank[order] = np.arange(1, len(order) + 1)
         return float((rank[:len(pos)].sum() - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg)))
 
-    print(f"1인칭 영상 {len(rows)}개, 특징 {len(feat_cols)}개, 온도 {T:.2f}")
+    print(f"영상 {len(rows)}개 (정답 있는 1인칭 {int((y >= 0).sum())}개), 특징 {len(feat_cols)}개, 온도 {T:.2f}")
     for name, msk in (("학습(교차)", lab), ("개발", ~is_train & (y >= 0))):
         yy, pp = y[msk], p[msk]
         acc = float((pp.argmax(1) == yy).mean())
