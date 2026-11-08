@@ -41,7 +41,7 @@ def main():
 
     from ultralytics import YOLO
 
-    splits = C.load_splits()
+    splits = C.load_splits("v1" if args.fold else C.SPLIT_VERSION)   # --fold(교차 탐지)는 v1 학습 세트 기준
     prefixes = ("VS_",) if args.split == "test" else ("TS_",)
     vids = C.video_index(args.data, args.place, prefixes)
     names = sorted(v for v in vids if splits.get(v) == args.split)

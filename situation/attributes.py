@@ -91,7 +91,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--types", default=os.path.join(DATA, "situation_types.csv"))
     ap.add_argument("--labels", default=os.path.join(DATA, "labels.csv"))
-    ap.add_argument("--splits", default=os.path.join(DATA, "splits", "v1"))
+    ap.add_argument("--splits", default=os.path.join(DATA, "splits", "v2"))
     ap.add_argument("--out", default=os.path.join(HERE, "attribute_table.csv"))
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")

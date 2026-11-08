@@ -8,7 +8,7 @@ M3 상황 추출 - 공통 함수 (common.py)
 프레임 번호: 라벨 JSON의 sequence_frame_number는 1부터 시작한다(1~150).
 mp4 프레임 번호(0부터)와의 차이는 LABEL_OFFSET으로 맞추고, check_frames.py로 확인한다.
 """
-import csv, os, sys, tempfile, zipfile
+import csv, os, sys, tempfile, zipfile, zlib
 
 for _s in (sys.stdout, sys.stderr):   # 오류 메시지의 한글도 깨지지 않게
     _s.reconfigure(encoding="utf-8")
@@ -32,23 +32,33 @@ COCO_TO_OURS = {0: "pedestrian", 1: "bike", 2: "vehicle", 3: "two-wheeled-vehicl
 
 LABEL_OFFSET = -1   # mp4 프레임 번호 = sequence_frame_number + LABEL_OFFSET (check_frames.py로 확인)
 
+# 분할 버전. v2(11/7, 중복 정리)부터 특징·속성 학습과 채점에 쓴다.
+# YOLO 학습 데이터와 교차 탐지(F1/F2)는 v1 학습 세트로 만들었으므로 그 단계 스크립트는 v1을 쓴다.
+# v2 학습·개발 영상은 모두 v1 학습·개발 안에 있어서, 어느 영상이든 그 영상을 학습하지 않은 YOLO의 탐지 결과가 있다.
+SPLIT_VERSION = "v2"
+
 
 def read_csv(path):
     with open(path, encoding="utf-8-sig", newline="") as f:
         return list(csv.DictReader(f))
 
 
-def load_splits():
+def load_splits(version=SPLIT_VERSION):
     """영상 이름 → train / dev / test / excluded"""
     out = {}
     for s in ("train", "dev", "test", "excluded"):
-        for r in read_csv(os.path.join(DATA_EVAL, "splits", "v1", f"{s}.csv")):
+        for r in read_csv(os.path.join(DATA_EVAL, "splits", version, f"{s}.csv")):
             out[r["video_name"]] = s
     return out
 
 
 def load_folds():
     return {r["video_name"]: r["fold"] for r in read_csv(os.path.join(HERE, "folds_v1.csv"))}
+
+
+def group_fold(name, k=5):
+    """이름 끝 두 토큰이 같은 영상은 같은 겹 (교차 예측용)"""
+    return zlib.crc32("_".join(name.split("_")[-2:]).encode()) % k
 
 
 def load_labels():

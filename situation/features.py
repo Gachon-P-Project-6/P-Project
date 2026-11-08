@@ -5,7 +5,7 @@ det.jsonl(탐지·추적)과 flow.jsonl(배경 광류)로 영상마다 특징 �
     (e) 충돌 시각 t_c   가장 큰 차량 박스 면적 + 광류 급변이 가장 큰 프레임
     상대 트랙            t_c ±1초에 보이는 차량·이륜차·자전거 트랙 중 하나를 LightGBM으로 고름.
                          정답은 프레임 라벨의 상대 차 박스(party.py)와 IoU가 가장 큰 트랙.
-                         F1 영상은 F2 영상으로 배운 모델, F2 영상은 F1 모델, 개발·테스트는 학습 전체 모델로 고른다.
+                         학습 영상은 이름 묶음 5겹 교차 예측, 개발·테스트는 학습 전체 모델로 고른다.
     (a) 신호등           색별 투표(면적 × 점수)를 전체, 충돌 전 3초, 충돌 전 1초, 내 차 진입 전후 구간에서
     (b) 내 차 진입 시각   횡단보도 박스가 화면 하단으로 사라진 시각
     (c) 상대 트랙         첫 출현·화면 중앙 진입 시각, 첫 x 위치, 가로 속도(광류 보정 포함), 면적 증가율, 곡률
@@ -208,7 +208,7 @@ def main():
     args = ap.parse_args()
 
     dets, flows, party = load_jsonl(args.det), load_jsonl([args.flow]), load_jsonl([args.party])
-    splits, folds, labels = C.load_splits(), C.load_folds(), C.load_labels()
+    splits, labels = C.load_splits(), C.load_labels()
     print(f"탐지 {len(dets)}개, 광류 {len(flows)}개, 당사자 라벨 {len(party)}개")
 
     # 1. 영상마다 충돌 시각과 상대 후보
@@ -221,7 +221,7 @@ def main():
         truth, tiou = match_truth(v, tr, party.get(name)) if splits.get(name) in ("train", "dev") else (None, 0.0)
         vids[name] = dict(v=v, tr=tr, kc=kc, coll=(cs, amax, jmax), cands=cands, truth=truth, tiou=tiou)
 
-    # 2. 상대 트랙 고르기 모델 (겹을 바꿔 가며)
+    # 2. 상대 트랙 고르기 모델 (학습 세트 5겹 교차 예측)
     def rows(names):
         X, y = [], []
         for n in names:
@@ -234,10 +234,7 @@ def main():
         return np.array(X, float), np.array(y)
 
     train_names = [n for n in vids if splits.get(n) == "train"]
-    by_fold = {f: [n for n in train_names if folds.get(n) == f] for f in ("F1", "F2")}
-    models = {}
-    for f, other in (("F1", "F2"), ("F2", "F1")):
-        models[f] = fit_picker(*rows(by_fold[other]))   # F1 영상은 F2로 배운 모델
+    models = {k: fit_picker(*rows([n for n in train_names if C.group_fold(n) != k])) for k in range(5)}
     models["all"] = fit_picker(*rows(train_names))
 
     hit = collections.Counter()
@@ -247,7 +244,7 @@ def main():
         v, kc = d["v"], d["kc"]
         tc = float(v.t[kc])
         sp = splits.get(name, "")
-        m = models.get(folds.get(name)) if sp == "train" else models["all"]
+        m = models[C.group_fold(name)] if sp == "train" else models["all"]
         cp = None
         if d["cands"]:
             p = m.predict(np.array([[f[c] for c in CAND_COLS] for _, f in d["cands"]], float))
@@ -256,7 +253,7 @@ def main():
             hit[(sp, "정답 있음")] += 1
             hit[(sp, "맞음")] += cp == d["truth"]
 
-        r = {"video_name": name, "split": sp, "fold": folds.get(name, ""), "pov": labels.get(name, {}).get("pov", ""),
+        r = {"video_name": name, "split": sp, "pov": labels.get(name, {}).get("pov", ""),
              "ego": party.get(name, {}).get("ego", ""), "type": labels.get(name, {}).get("type", ""),
              "t_c": tc, "frame_c": v.frames[kc][0], "coll_score": d["coll"][0], "coll_area": d["coll"][1],
              "coll_jerk": d["coll"][2], "has_flow": int(v.has_flow), "n_cands": len(d["cands"]),

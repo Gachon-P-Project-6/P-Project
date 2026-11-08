@@ -2,7 +2,7 @@
 M3 상황 추출 - 속성 확률 (train_attrs.py)
 
 features.csv의 규칙 특징으로 속성 4개를 LightGBM(깊이 ≤ 4)으로 예측한다. 속성은 '내 차(촬영 차량)' 기준이다.
-    my_signal        내 차가 교차로에 들어갈 때 신호   green / red / other(녹색 좌회전, 황색)
+    my_signal        내 차가 교차로에 들어갈 때 신호   green / green_left / red / yellow (M1 채점 형식과 같음)
     my_entry         진입 순서                       first / later / simultaneous
     other_direction  상대 차가 오는 쪽                left / right / opposite
     my_progress      내 차 진행                       straight / left / right / uturn / lane_change
@@ -21,19 +21,19 @@ features.csv의 규칙 특징으로 속성 4개를 LightGBM(깊이 ≤ 4)으로 
     situation/models/attr_*.txt                       속성별 LightGBM 모델과 온도
     situation/out/situation_train.jsonl, situation_dev.jsonl   설계 문서 situation.json 형식 (학습은 교차 예측)
 """
-import argparse, collections, csv, json, math, os, sys, zlib
+import argparse, collections, csv, json, math, os, sys
 
 import numpy as np
 
 import common as C
 
 ATTRS = {
-    "my_signal": ["green", "red", "other"],
+    "my_signal": ["green", "green_left", "red", "yellow"],
     "my_entry": ["first", "later", "simultaneous"],
     "other_direction": ["left", "right", "opposite"],
     "my_progress": ["straight", "left", "right", "uturn", "lane_change"],
 }
-SIGNAL = {"green": "green", "red": "red", "green_left": "other", "yellow": "other"}
+SIGNAL = {"green": "green", "green_left": "green_left", "red": "red", "yellow": "yellow"}
 FLIP = {"first": "later", "later": "first", "simultaneous": "simultaneous"}
 MIRROR = {"left": "right", "right": "left", "opposite": "opposite"}
 META = {"video_name", "split", "fold", "pov", "ego", "type", "cp_track", "cp_truth", "cp_truth_iou", "frame_c"}
@@ -61,11 +61,6 @@ def has_evidence(r, attr):
     if attr == "other_direction":
         return r["cp_track"] != ""
     return r["has_flow"] == "1"
-
-
-def group_fold(name):
-    """이름 끝 두 토큰이 같은 영상은 같은 겹 (make_folds.py와 같은 묶음 기준)"""
-    return zlib.crc32("_".join(name.split("_")[-2:]).encode()) % NFOLD
 
 
 def fit(X, y, k):
@@ -112,7 +107,7 @@ def main():
     for r in rows:
         ego = r["ego"] if args.ego_rule == "party" else ("B" if r["pov"] == "1" else "")
         r["_t"] = targets(att.get(r["type"], {}), ego) if r["type"] in att and r["pov"] == "1" else {a: "" for a in ATTRS}
-        r["_k"] = group_fold(r["video_name"])
+        r["_k"] = C.group_fold(r["video_name"], NFOLD)
     is_train = np.array([r["split"] == "train" for r in rows])
     is_dev = np.array([r["split"] == "dev" for r in rows])
     print(f"영상 {len(rows)}개, 특징 {len(feat_cols)}개, 정답 가정: {'party.py (촬영 차량 A/B)' if args.ego_rule == 'party' else '촬영 차량 = 항상 B'}\n")

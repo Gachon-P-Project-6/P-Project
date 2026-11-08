@@ -77,7 +77,7 @@ def main():
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
-    splits, folds = C.load_splits(), C.load_folds()
+    splits, folds = C.load_splits("v1"), C.load_folds()   # YOLO는 v1 학습 세트로 학습
     group = lambda v: folds.get(v) if splits.get(v) == "train" else ("dev" if splits.get(v) == "dev" else None)
     vids = C.video_index(args.data, args.place, prefixes=("TS_",))
     names = sorted(v for v in vids if group(v))
