@@ -3,7 +3,7 @@ M3 상황 추출 - 규칙 특징 (features.py)
 
 det.jsonl(탐지·추적)과 flow.jsonl(배경 광류)로 영상마다 특징 약 40개를 만든다.
     (e) 충돌 시각 t_c   가장 큰 차량 박스 면적 + 광류 급변이 가장 큰 프레임
-    상대 트랙            t_c ±1초에 보이는 차량·이륜차·자전거 트랙 중 하나를 LightGBM으로 고름.
+    상대 트랙            영상의 차량·이륜차·자전거 트랙 중 하나를 LightGBM으로 고름 (t_c와의 시간 거리, 영상 안 크기 순위 등).
                          정답은 프레임 라벨의 상대 차 박스(party.py)와 IoU가 가장 큰 트랙.
                          학습 영상은 이름 묶음 5겹 교차 예측, 개발·테스트는 학습 전체 모델로 고른다.
     (a) 신호등           색별 투표(면적 × 점수)를 전체, 충돌 전 3초, 충돌 전 1초, 내 차 진입 전후 구간에서
@@ -87,38 +87,61 @@ def collision_time(v):
 
 
 def cand_features(v, tr, kc):
-    """t_c ±1초에 보이는 이동체 트랙 → (트랙 id, 특징 dict)"""
+    """영상 전체의 이동체 트랙(2프레임 이상) → (트랙 id, 특징 dict)
+    처음에는 t_c ±1초 트랙만 후보로 뒀는데, 정답 트랙의 20%가 그 밖에 있었다(충돌 시각 추정 오차, 중앙값 2.8초).
+    그래서 영상 전체를 후보로 두고 t_c와의 시간 거리, 영상 안 상대 크기·순위를 특징으로 준다."""
     tc = v.t[kc]
     out = []
     for tid, obs in tr.items():
-        near = [o for o in obs if abs(o[2] - tc) <= 1.0]
-        if not near:
+        if len(obs) < 2:
             continue
-        areas = [o[3]["area"] for o in obs]
-        bx = near[-1][3]["box"]
-        dist = min(math.hypot((o[3]["box"][0] + o[3]["box"][2]) / 2 - 0.5, 1 - o[3]["box"][3]) for o in near)
-        out.append((tid, {"c_area_max": max(o[3]["area"] for o in near), "c_dist": dist,
-                          "c_growth": math.log((max(areas) + 1e-6) / (areas[0] + 1e-6)),
-                          "c_len": len(obs), "c_score": float(np.mean([o[3]["score"] for o in obs])),
-                          "c_cls": MOVERS[obs[0][3]["cls"]], "c_y2": bx[3],
-                          "c_dt_first": obs[0][2] - tc}))
+        ts = np.array([o[2] for o in obs])
+        ar = np.array([o[3]["area"] for o in obs])
+        near = [o for o in obs if abs(o[2] - tc) <= 1.0]
+        kp = int(np.argmax(ar))
+        bp = obs[kp][3]["box"]
+        out.append((tid, {"c_dt_near": float(np.min(np.abs(ts - tc))), "c_area_peak": float(ar.max()),
+                          "c_t_peak": float(ts[kp] - tc), "c_area_near": max([o[3]["area"] for o in near] or [0.0]),
+                          "c_frac_near": len(near) / len(obs), "c_len": len(obs),
+                          "c_dt_first": float(ts[0] - tc), "c_dt_last": float(ts[-1] - tc),
+                          "c_growth": math.log((ar.max() + 1e-6) / (ar[0] + 1e-6)),
+                          "c_score": float(np.mean([o[3]["score"] for o in obs])), "c_cls": MOVERS[obs[0][3]["cls"]],
+                          "c_y2_peak": bp[3], "c_cx_peak": (bp[0] + bp[2]) / 2,
+                          "c_dist_peak": math.hypot((bp[0] + bp[2]) / 2 - 0.5, 1 - bp[3]),
+                          "c_x_first": (obs[0][3]["box"][0] + obs[0][3]["box"][2]) / 2}))
+    if out:   # 영상 안 상대값
+        amax = max(f["c_area_peak"] for _, f in out)
+        anear = max(f["c_area_near"] for _, f in out) or 1.0
+        for r, i in enumerate(sorted(range(len(out)), key=lambda i: -out[i][1]["c_area_peak"])):
+            f = out[i][1]
+            f.update({"c_rank_peak": r, "c_rel_peak": f["c_area_peak"] / amax,
+                      "c_rel_near": f["c_area_near"] / anear, "c_n_cands": len(out)})
     return out
+
+
+def label_boxes(party):
+    """party.py 한 줄 → {mp4 프레임 번호: [상대 차 라벨 박스(정규화)]}"""
+    if not party or not party.get("other_boxes"):
+        return {}
+    lw, lh = party["label_wh"]
+    return {int(s) + C.LABEL_OFFSET: [(x1 / lw, y1 / lh, x2 / lw, y2 / lh) for x1, y1, x2, y2 in bs]
+            for s, bs in party["other_boxes"].items()}
+
+
+def track_label_iou(obs, gt):
+    """트랙이 라벨 프레임에서 상대 차 박스와 겹친 평균 IoU (라벨 프레임에 안 보이면 0)"""
+    ious = [max(C.iou(o[3]["box"], g) for g in gt[o[1]]) for o in obs if o[1] in gt]
+    return sum(ious) / len(ious) if ious else 0.0
 
 
 def match_truth(v, tr, party):
     """상대 차 라벨 박스와 IoU가 가장 큰 트랙 (평균 IoU)"""
-    if not party or not party.get("other_boxes"):
-        return None, 0.0
-    lw, lh = party["label_wh"]
-    gt = {int(s) + C.LABEL_OFFSET: [(x1 / lw, y1 / lh, x2 / lw, y2 / lh) for x1, y1, x2, y2 in bs]
-          for s, bs in party["other_boxes"].items()}
+    gt = label_boxes(party)
     best, best_iou = None, 0.0
     for tid, obs in tr.items():
-        ious = [max(C.iou(o[3]["box"], g) for g in gt[o[1]]) for o in obs if o[1] in gt]
-        if ious:
-            m = sum(ious) / len(ious)
-            if m > best_iou:
-                best, best_iou = tid, m
+        m = track_label_iou(obs, gt)
+        if m > best_iou:
+            best, best_iou = tid, m
     return best, best_iou
 
 
@@ -192,10 +215,18 @@ def ego_motion(v, kc):
 def fit_picker(X, y):
     import lightgbm as lgb
     return lgb.train({"objective": "binary", "max_depth": 4, "num_leaves": 15, "learning_rate": 0.05,
-                      "min_data_in_leaf": 20, "verbose": -1, "seed": 0}, lgb.Dataset(X, y), num_boost_round=200)
+                      "min_data_in_leaf": 20, "verbose": -1, "seed": 0}, lgb.Dataset(X, y), num_boost_round=300)
 
 
-CAND_COLS = ["c_area_max", "c_dist", "c_growth", "c_len", "c_score", "c_cls", "c_y2", "c_dt_first"]
+CAND_COLS = ["c_dt_near", "c_area_peak", "c_t_peak", "c_area_near", "c_frac_near", "c_len", "c_dt_first", "c_dt_last",
+             "c_growth", "c_score", "c_cls", "c_y2_peak", "c_cx_peak", "c_dist_peak", "c_x_first",
+             "c_rank_peak", "c_rel_peak", "c_rel_near", "c_n_cands"]
+
+
+def biggest_at(v, tr, kc):
+    """설계 기준선: 충돌 프레임에서 가장 큰 이동체 박스의 트랙"""
+    bs = [b for b in v.frames[kc][2] if b["cls"] in MOVERS and b["tid"] >= 0 and b["tid"] in tr]
+    return max(bs, key=lambda b: b["area"])["tid"] if bs else None
 
 
 def main():
@@ -249,9 +280,13 @@ def main():
         if d["cands"]:
             p = m.predict(np.array([[f[c] for c in CAND_COLS] for _, f in d["cands"]], float))
             cp = d["cands"][int(np.argmax(p))][0]
-        if d["truth"] is not None and d["tiou"] >= 0.3:
+        if d["truth"] is not None and d["tiou"] >= 0.3 and labels.get(name, {}).get("pov") == "1":
+            gt = label_boxes(party.get(name))
+            base = biggest_at(v, d["tr"], kc)
             hit[(sp, "정답 있음")] += 1
             hit[(sp, "맞음")] += cp == d["truth"]
+            hit[(sp, "IoU≥0.5")] += cp is not None and track_label_iou(d["tr"][cp], gt) >= 0.5
+            hit[(sp, "기준선 IoU≥0.5")] += base is not None and track_label_iou(d["tr"][base], gt) >= 0.5
 
         r = {"video_name": name, "split": sp, "pov": labels.get(name, {}).get("pov", ""),
              "ego": party.get(name, {}).get("ego", ""), "type": labels.get(name, {}).get("type", ""),
@@ -290,11 +325,13 @@ def main():
             w.writerow({k: (round(x, 4) if isinstance(x, float) and not math.isnan(x) else ("" if isinstance(x, float) else x))
                         for k, x in r.items()})
     print(f"\n특징 {len(cols)}열, 영상 {len(out_rows)}개 → {args.out}")
-    print("\n[상대 트랙 고르기] 라벨 상대 차와 IoU 0.3 이상 트랙이 있는 영상 중 맞게 고른 비율")
+    print("\n[상대 트랙 고르기] 1인칭 중 라벨 상대 차와 IoU 0.3 이상 트랙이 있는 영상 기준")
+    print("  ID 일치 = 라벨과 가장 많이 겹치는 트랙을 고름 / IoU≥0.5 = 고른 트랙이 라벨 상대 차와 평균 IoU 0.5 이상 (설계 12.1 지표)")
     for sp in ("train", "dev"):
         n = hit[(sp, "정답 있음")]
         if n:
-            print(f"  {sp}: {hit[(sp, '맞음')]}/{n} = {hit[(sp, '맞음')] / n:.1%}")
+            print(f"  {sp:5s} n={n}  ID 일치 {hit[(sp, '맞음')] / n:.1%}  IoU≥0.5 {hit[(sp, 'IoU≥0.5')] / n:.1%}  "
+                  f"(기준선: 충돌 프레임 최대 박스 IoU≥0.5 {hit[(sp, '기준선 IoU≥0.5')] / n:.1%})")
 
 
 if __name__ == "__main__":

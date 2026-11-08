@@ -4,6 +4,11 @@ M3 상황 추출 - 탐지와 추적 (detect.py)
 영상을 5fps(15fps 영상에서 3프레임마다)로 읽어 YOLO로 탐지하고 ByteTrack으로 추적한 뒤 det.jsonl에 영상 1개당 1줄로 저장한다.
 프레임 이미지는 저장하지 않는다.
 
+탐지 박스는 모두 저장하고, 추적기가 이어 붙인 박스에만 track_id를 단다(나머지는 -1).
+(11/9 수정) 처음에는 ultralytics의 model.track() 결과를 그대로 저장했는데, 이 함수는 추적이 확정된 박스만 남기고
+새 트랙이 확정되기 전 프레임은 박스를 통째로 숨긴다. 그래서 신호등·횡단보도처럼 작거나 화면에서 빨리 지나가는 물체가
+대부분 사라졌다 (dev 30개 영상 라벨 신호등 재현율: 저장본 31.5%, 추적 없이 탐지 80.8%).
+
 - 사전학습 모델(yolov8s.pt, COCO): 기준선. 차량·보행자·이륜차·자전거·신호등(색 구분 없음)만 나온다.
 - 우리가 학습한 모델(runs/F1/weights/best.pt 등): 9종 클래스가 그대로 나온다.
 - 교차 적합: 학습 영상 중 F1 영상은 F2 모델로, F2 영상은 F1 모델로 탐지한다(--fold-of-model).
@@ -40,8 +45,13 @@ def main():
     C.guard_split(args.split, args.allow_test)
 
     from ultralytics import YOLO
+    from ultralytics.trackers.byte_tracker import BYTETracker
+    from ultralytics.utils import YAML, IterableSimpleNamespace
+    from ultralytics.utils.checks import check_yaml
 
-    splits = C.load_splits("v1" if args.fold else C.SPLIT_VERSION)   # --fold(교차 탐지)는 v1 학습 세트 기준
+    # YOLO 단계는 v1 분할 기준 (YOLO를 v1 학습 세트로 학습했으므로, v1 개발 영상만 F1 모델로 탐지해야 그 영상을 안 본 모델이 된다)
+    splits = C.load_splits("v1")
+    track_cfg = IterableSimpleNamespace(**YAML.load(check_yaml(args.tracker)))
     prefixes = ("VS_",) if args.split == "test" else ("TS_",)
     vids = C.video_index(args.data, args.place, prefixes)
     names = sorted(v for v in vids if splits.get(v) == args.split)
@@ -71,19 +81,20 @@ def main():
             with C.Video(*vids[name]) as v:
                 step = max(1, round(v.fps / args.target_fps))
                 frames = []
+                tracker = BYTETracker(args=track_cfg)   # 영상마다 새 추적기
                 for k, (i, fr) in enumerate(v.frames(step=step)):
-                    # 첫 프레임에서 추적기를 새로 만들고(persist=False), 이후 프레임은 이어서 추적
-                    r = model.track(fr, imgsz=args.imgsz, conf=args.conf, tracker=args.tracker,
-                                    persist=k > 0, verbose=False)[0]
+                    r = model.predict(fr, imgsz=args.imgsz, conf=args.conf, verbose=False)[0]
+                    det = r.boxes.cpu().numpy()
+                    tracks = tracker.update(det, fr)
+                    tid = {int(t[-1]): int(t[4]) for t in tracks}   # 탐지 번호 → 트랙 id
                     boxes = []
-                    for b in r.boxes:
+                    for j, b in enumerate(r.boxes):
                         c = int(b.cls)
                         name_c = C.COCO_TO_OURS.get(c) if coco else model.names[c]
                         if name_c is None:
                             continue
                         boxes.append({"xyxy": [round(x, 1) for x in b.xyxy[0].tolist()], "cls": name_c,
-                                      "score": round(float(b.conf), 3),
-                                      "track_id": int(b.id) if b.id is not None else -1})
+                                      "score": round(float(b.conf), 3), "track_id": tid.get(j, -1)})
                     frames.append({"idx": i, "t": round(i / v.fps, 3), "boxes": boxes})
                 rec = {"video_name": name, "fold_model": args.fold_of_model, "weights": os.path.basename(args.weights),
                        "src_fps": v.fps, "step": step, "width": v.width, "height": v.height, "frames": frames}
