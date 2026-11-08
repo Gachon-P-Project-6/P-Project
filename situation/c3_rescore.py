@@ -113,9 +113,69 @@ def write_preds(path, names, types, S, rate):
             w.writerow(row + [rate[types[o[0]]]])
 
 
+def score_base_model(args, d, types, rate, pick):
+    """영상 모델(M2 등) 유형 확률 + M3. 그 모델은 학습 세트 교차 예측이 없어서 μ를 개발 세트 안에서 고른다.
+    보고 값은 개발 세트를 이름 묶음 5겹으로 나눠, 다른 4겹에서 고른 μ를 남은 1겹에 적용한 결과(교차 검증)다."""
+    rows = {r["video_name"]: r for r in C.read_csv(args.base)}
+    cols = {int(c.split("_", 1)[1]): c for c in next(iter(rows.values())) if c.startswith("type_")}
+    names, y = d["names"], d["y"]
+    miss = [v for v in names if v not in rows]
+    if miss:
+        raise SystemExit(f"{args.base}에 개발 영상 {len(miss)}개가 없습니다.")
+    P = np.array([[float(rows[v][cols[t]]) if t in cols else 0.0 for t in types] for v in names])
+    lost = 1 - P.sum(1)
+    only_m2 = sorted(set(cols) - set(types))
+    P = np.clip(P, 1e-6, None)
+    base = np.log(P / P.sum(1, keepdims=True))
+    tag = os.path.splitext(os.path.basename(args.base))[0]
+    print(f"\n[영상 모델 + M3: {tag}]")
+    print(f"  유형 {len(cols)}개 중 후보 {len(types)}개와 겹침 {len(set(cols) & set(types))}개. "
+          f"후보 밖 유형 {only_m2} 확률 평균 {lost.mean():.3f} (빼고 다시 정규화)")
+
+    folds = np.array([C.group_fold(v, 5) for v in names])
+    out, res = {}, {}
+    for name, w in (("큰 쪽", None), ("결합", d["w"])):
+        S_mu = {mu: base + m3_term(*d["s"], mu, *(w or (None, None))) for mu in MU_GRID}
+        accs = {mu: top1_acc(S, y) for mu, S in S_mu.items()}
+        pred = np.zeros(len(names), int)
+        chosen = []
+        for k in range(5):
+            tr = folds != k
+            mu_k = max(MU_GRID, key=lambda m: (float((S_mu[m][tr].argmax(1) == y[tr]).mean()), -m))
+            chosen.append(mu_k)
+            pred[~tr] = S_mu[mu_k][~tr].argmax(1)
+        cv = float((pred == y).mean())
+        mu_all = max(MU_GRID, key=lambda m: (accs[m], -m))
+        print(f"  M3 {name:4s} 개발 μ별 Top-1: " + " ".join(f"{m}:{a:.1%}" for m, a in accs.items()))
+        print(f"  {'':9s} 교차 검증 Top-1 {cv:.1%} (겹마다 고른 μ {chosen}), 개발 전체로 고르면 μ={mu_all}")
+        # 예측 파일: 개발 전체로 고른 μ (채점기의 Top-3·과실·부분집합 지표용. Top-1은 위 교차 검증 값이 공정한 값)
+        out[f"{tag}_m3_{'max' if w is None else 'joint'}"] = (f"{tag} + M3 ({name}, μ={mu_all})", S_mu[mu_all])
+        res[name] = (S_mu[0], S_mu[mu_all], pred)
+    out = {f"{tag}": (f"{tag} 단독", base), **out}
+
+    def g(x, k):
+        v = x.get(k)
+        return "-" if v is None else (f"{v:.1%}" if k != "rate_mae" else f"{v:.1f}")
+
+    print(f"  {'설정':44s} {'Top-1':>6s} {'Top-3':>6s} {'과실일치':>7s} {'과실MAE':>7s} | {'1인칭T1':>7s} {'헷갈림T1':>7s} {'3인칭T1':>7s}")
+    for key, (title, S) in out.items():
+        path = os.path.join(C.HERE, "out", f"c3_{key}_{args.split}.csv")
+        write_preds(path, names, types, S, rate)
+        r = evaluate_predictions(path, args.split, quiet=True)
+        o, sb = r["overall"], r["subsets"]
+        print(f"  {title:44s} {g(o, 'top1_acc'):>6s} {g(o, 'top3_acc'):>6s} {g(o, 'rate_exact'):>7s} {g(o, 'rate_mae'):>7s} | "
+              f"{g(sb['1인칭'], 'top1_acc'):>7s} {g(sb['헷갈리는 유형'], 'top1_acc'):>7s} {g(sb['3인칭'], 'top1_acc'):>7s}")
+    ok0 = base.argmax(1) == y
+    for name, (_, S_best, pred) in res.items():
+        fix, brk, p = mcnemar(ok0, pred == y)
+        print(f"  단독 → + M3 ({name}, 교차 검증 예측): 맞게 바뀐 영상 {fix}개, 틀리게 바뀐 영상 {brk}개 (McNemar p={p:.3g})")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", choices=["dev"], default="dev")
+    ap.add_argument("--base", default="", help="영상 모델 유형 확률 CSV (video_name, type_<번호>...). 주면 그 모델 + M3도 채점")
     args = ap.parse_args()
 
     labels = C.load_labels()
@@ -246,6 +306,9 @@ def main():
                         ("오라클 장소 + M3: 큰 쪽 → 결합", settings["oracle_scene_m3_max"][1], settings["oracle_scene_m3"][1])):
         fix, brk, p = mcnemar(ok(A), ok(B))
         print(f"  {title}: 맞게 바뀐 영상 {fix}개, 틀리게 바뀐 영상 {brk}개 (McNemar p={p:.3g})")
+
+    if args.base:
+        settings.update(score_base_model(args, d, types, rate, pick))
 
     # 설명용 출력 (영상별, 화면·RAG 입력 예시). 출력하지 않고 파일로만 저장
     P = softmax(settings["oracle_scene_m3"][1])
