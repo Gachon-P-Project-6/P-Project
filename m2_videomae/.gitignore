@@ -1,0 +1,30 @@
+/check_model.py
+/train_multitask.py
+/predict_multitask.py
+/decode_combinations.py
+/decoding_loss.py
+
+# 학습·예측·평가 산출물
+runs/
+checkpoints/
+predictions/
+results/
+figures/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.npy
+*.npz
+*.log
+
+# AI Hub 데이터 및 파생 파일
+data/
+frames/
+review_videos/
+labels.csv
+situation_labels.csv
+
+# Python 캐시
+__pycache__/
+*.py[cod]
