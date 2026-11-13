@@ -40,7 +40,7 @@ python m2_videomae/train_multitask_template.py --name m2_example --seed 1 --epoc
 
 ## 학습 실험 및 성능
 
-두 본 학습 실험의 `config.json`과 `log.csv`를 기준으로 정리했습니다.
+10에폭 실험(seed 1)과 20에폭 실험(seed 1·2·3)의 `config.json`과 `log.csv`를 기준으로 정리했습니다.
 성능은 조합 디코딩을 적용하지 않은 `type` 헤드의 개발 세트 Top-1 정확도입니다.
 로그에 소수점 네 자리로 저장된 정확도를 백분율로 표시했습니다.
 
@@ -48,11 +48,31 @@ python m2_videomae/train_multitask_template.py --name m2_example --seed 1 --epoc
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `m2_baseline` | 10 | `5e-5` | 1 | 54.89% | 10 | 54.89% | 26.5분 |
 | `m2_ep20` | 20 | `5e-5` | 1 | 60.00% | 13 | 58.89% | 47.6분 |
+| `m2_ep20` | 20 | `5e-5` | 2 | 60.22% | 15 | 60.00% | 47.7분 |
+| `m2_ep20` | 20 | `5e-5` | 3 | 58.67% | 16 | 57.56% | 52.7분 |
 
 `best.pt`는 최고 Dev Top-1을 기록한 에폭의 가중치입니다.
-따라서 `m2_ep20`의 저장된 최적 모델은 마지막 20에폭이 아닌 13에폭 모델입니다.
-20에폭 실험의 최고 정확도는 10에폭 실험보다 5.11%p 높았습니다.
+`m2_ep20`의 저장된 최적 모델은 seed 1은 13에폭, seed 2는 15에폭, seed 3은 16에폭 모델입니다.
+동일한 seed 1에서 20에폭 실험의 최고 정확도는 10에폭 실험보다 5.11%p 높았습니다.
 이는 개발 세트 결과이며 테스트 세트 성능은 이 표에 포함하지 않습니다.
+
+### 20에폭 실험의 시드별 개발 세트 평가
+
+각 시드의 `best.pt`로 생성한 유형 헤드 단독 CSV를 공통 `evaluate.py`로 채점한 결과입니다.
+세 시드 모두 개발 영상 450건을 사용했습니다. 조합 디코딩과 M3 보정은 적용하지 않았습니다.
+
+| 지표 | Seed 1 | Seed 2 | Seed 3 | 평균 ± 표본 표준편차 |
+| --- | ---: | ---: | ---: | ---: |
+| 유형 Top-1 | 60.00% | 60.22% | 58.67% | 59.63% ± 0.84%p |
+| 유형 Top-3 | 78.44% | 76.22% | 76.00% | 76.89% ± 1.35%p |
+| Macro-F1 | 54.48% | 56.45% | 54.85% | 55.26% ± 1.05%p |
+| 과실 정확 일치 | 64.00% | 65.56% | 61.56% | 63.70% ± 2.02%p |
+| 과실 MAE ↓ | 13.57%p | 13.54%p | 15.18%p | 14.10 ± 0.94%p |
+| ECE ↓ | 15.52% | 15.57% | 15.49% | 15.53% ± 0.04%p |
+
+평균과 표본 표준편차(ddof=1)는 반올림 전 평가값으로 계산했습니다.
+과실은 별도 회귀 헤드의 출력이 아니라 예측 1위 유형의 기본 과실비율로 평가합니다.
+이 결과를 이후 조합 디코딩 및 M3 보정의 세 시드 비교 기준선으로 사용합니다.
 
 ### 공통 학습 설정
 
@@ -71,6 +91,8 @@ python m2_videomae/train_multitask_template.py --name m2_example --seed 1 --epoc
 ```bash
 python m2_videomae/train_multitask_template.py --name m2_baseline --epochs 10 --lr 5e-5 --seed 1 --batch 4 --accum 4 --warmup 0.1 --weight-decay 0.05 --workers 4 --resize squash
 python m2_videomae/train_multitask_template.py --name m2_ep20 --epochs 20 --lr 5e-5 --seed 1 --batch 4 --accum 4 --warmup 0.1 --weight-decay 0.05 --workers 4 --resize squash
+python m2_videomae/train_multitask_template.py --name m2_ep20 --epochs 20 --lr 5e-5 --seed 2 --batch 4 --accum 4 --warmup 0.1 --weight-decay 0.05 --workers 4 --resize squash
+python m2_videomae/train_multitask_template.py --name m2_ep20 --epochs 20 --lr 5e-5 --seed 3 --batch 4 --accum 4 --warmup 0.1 --weight-decay 0.05 --workers 4 --resize squash
 ```
 
 위 실험 이름으로 다시 실행하면 기존 결과를 덮어쓸 수 있으므로, 재실행 시에는 새 `--name`을 사용합니다.
@@ -95,6 +117,42 @@ python m2_videomae/train_multitask_template.py --name m2_example --seed 1 --pred
 
 위 경로는 `m2_videomae/` 폴더 기준입니다.
 예측 CSV는 `type` 헤드의 확률을 사용하며 조합 디코딩은 적용하지 않습니다.
+
+## 조합 제한 디코딩 실험
+
+`decode_combinations.py`는 저장된 NPZ를 읽으며 재학습하지 않습니다.
+조합 점수는 `λ log(p_type) + (1−λ) mean(log(p_elements))`입니다.
+같은 유형의 조합 중 최고 점수를 유형 점수로 사용하고, 유형별 점수를
+softmax로 정규화합니다. Top-3는 서로 다른 유형입니다.
+`λ=1`은 유형 헤드 단독 확률을 재현하고, 같은 유형 안의 조합은 요소 점수로 고릅니다.
+시점 헤드는 점수 결합에 사용하지 않습니다.
+
+```powershell
+python m2_videomae/decode_combinations.py --input m2_videomae/predictions/m2_ep20_dev_seed1.npz --type-weight 0.5 --output m2_videomae/predictions/my_combo_dev.csv
+python data_eval/evaluate.py --pred m2_videomae/predictions/my_combo_dev.csv --split dev
+```
+
+기존 출력은 덮어쓰지 않습니다. CSV 외에 전체 유형 점수 NPZ와 계산 방식 JSON을 저장합니다.
+CSV의 `topN_prob`는 평가 도구 호환을 위한 정규화 점수이며 보정된 정답 확률이 아닙니다.
+NPZ의 `selected_combo_indices`는 선택된 1위 조합의 요소 인덱스입니다.
+이 JSON은 실험 메타데이터이며 M4/M5용 영상별 결과 JSON은 아닙니다.
+
+아래 조합 디코딩 비교는 `m2_ep20` seed 1의 개발 세트 450건 결과만 포함합니다.
+seed 2·3은 위 유형 헤드 단독 평가에 포함했으며, 아래 조합 디코딩 표에는 포함하지 않았습니다.
+
+| 유형 가중치 λ | Top-1 | Top-3 |
+| --- | ---: | ---: |
+| 0 | 56.67% | 74.44% |
+| 0.25 | 58.22% | 76.67% |
+| 0.5 | 59.11% | 78.00% |
+| 0.75 | 59.56% | 78.44% |
+| 1 | 60.00% | 78.44% |
+
+이 비교에서는 결합이 유형 헤드 단독보다 Top-1을 높이지 못했습니다.
+테스트 세트는 사용하지 않았습니다. M3 보정과 신뢰도 보정은 포함하지 않습니다.
+현재 디코더는 클래스 순서를 유지하는 기존 v1 라벨 공간의 유효 조합을 사용합니다.
+평가 코드는 v2 학습 조합을 기준으로 검사하므로, 이 실험의 invalid_output_rate는
+0이 아닐 수 있습니다. 운영용 조합 목록의 기준 버전은 후속 통합 전에 합의해야 합니다.
 
 ## 데이터 및 산출물 관리
 
