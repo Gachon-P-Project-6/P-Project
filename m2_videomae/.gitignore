@@ -1,7 +1,6 @@
 /check_model.py
 /train_multitask.py
 /predict_multitask.py
-/decode_combinations.py
 /decoding_loss.py
 
 # 학습·예측·평가 산출물
