@@ -27,7 +27,8 @@ M3 상황 추출 - C3 상황 재순위 시험 (c3_rescore.py)
     python situation/c3_rescore.py
 결과:
     situation/out/c3_<설정>_dev.csv     data_eval/evaluate.py 형식 예측 파일
-    situation/out/c3_explain_dev.jsonl  영상별 상위 3개 유형, 기본과실, 근거로 쓴 상황 (오라클 장소 + M3 결합)
+    situation/out/explain_<영상 모델>_dev.jsonl  (--base를 줄 때) 영상별 상위 3개 유형, 내 과실, 상황 문장. 설명(RAG)·화면 입력
+    situation/out/c3_explain_oracle_dev.jsonl   같은 형식, 오라클 장소 + M3 (분석용)
 """
 import argparse, collections, csv, json, os, sys
 from math import comb
@@ -307,28 +308,42 @@ def main():
         fix, brk, p = mcnemar(ok(A), ok(B))
         print(f"  {title}: 맞게 바뀐 영상 {fix}개, 틀리게 바뀐 영상 {brk}개 (McNemar p={p:.3g})")
 
+    def write_explain(path, S):
+        """설명용 출력 (영상별, 화면·RAG 입력). 형식은 README '출력 형식' 절"""
+        P = softmax(S)
+        with open(path, "w", encoding="utf-8") as f:
+            for i, v in enumerate(d["names"]):
+                s = sit[args.split].get(v) or {}
+                first = s.get("viewpoint") == 1
+                facts = []
+                if first:
+                    for a in ATTRS:
+                        r = s["attributes"][a]
+                        if not r["unknown"]:
+                            c, p = max(r["probs"].items(), key=lambda kv: kv[1])
+                            if p >= 0.6:
+                                facts.append({"attr": a, "value": c, "prob": p, "text": SAY[a][c]})
+                o = np.argsort(-P[i])[:3]
+                pA = ego_p[args.split].get(v)
+                me = ("A" if pA >= 0.5 else "B") if first and pA is not None else None
+                rA = rate[types[o[0]]]
+                f.write(json.dumps({
+                    "video_name": v, "viewpoint": s.get("viewpoint"),
+                    "top3": [{"type": types[j], "prob": round(float(P[i, j]), 3), "rate_A": rate[types[j]]} for j in o],
+                    "my_side": me, "my_side_prob": round(pA if me == "A" else 1 - pA, 3) if me else None,
+                    "my_fault": (rA if me == "A" else 100 - rA) if me else None,
+                    "collision_time_s": (s.get("collision") or {}).get("time_s"),
+                    "situation": facts}, ensure_ascii=False) + "\n")
+        return os.path.relpath(path, C.PROJECT)
+
     if args.base:
         settings.update(score_base_model(args, d, types, rate, pick))
-
-    # 설명용 출력 (영상별, 화면·RAG 입력 예시). 출력하지 않고 파일로만 저장
-    P = softmax(settings["oracle_scene_m3"][1])
-    path = os.path.join(C.HERE, "out", f"c3_explain_{args.split}.jsonl")
-    with open(path, "w", encoding="utf-8") as f:
-        for i, v in enumerate(d["names"]):
-            s = sit[args.split].get(v)
-            facts = []
-            if s and s.get("viewpoint") == 1:
-                for a in ATTRS:
-                    r = s["attributes"][a]
-                    if not r["unknown"]:
-                        c, p = max(r["probs"].items(), key=lambda kv: kv[1])
-                        if p >= 0.6:
-                            facts.append({"attr": a, "value": c, "prob": p, "text": SAY[a][c]})
-            o = np.argsort(-P[i])[:3]
-            f.write(json.dumps({"video_name": v, "top3": [{"type": types[j], "prob": round(float(P[i, j]), 3),
-                                                            "rate_A": rate[types[j]]} for j in o],
-                                "ego_p_A": ego_p[args.split].get(v), "situation": facts}, ensure_ascii=False) + "\n")
-    print(f"\n저장: situation/out/c3_*_{args.split}.csv, {os.path.relpath(path, C.PROJECT)}")
+        tag = os.path.splitext(os.path.basename(args.base))[0]
+        # 영상 모델 + M3 (결합, 개발 전체로 고른 μ): 실제 서비스와 같은 흐름의 설명 입력
+        print(f"저장: {write_explain(os.path.join(C.HERE, 'out', f'explain_{tag}_{args.split}.jsonl'), settings[f'{tag}_m3_joint'][1])}")
+    # 분석용: 오라클 장소 + M3 (정답 장소를 쓰므로 서비스용 아님)
+    path = write_explain(os.path.join(C.HERE, "out", f"c3_explain_oracle_{args.split}.jsonl"), settings["oracle_scene_m3"][1])
+    print(f"\n저장: situation/out/c3_*_{args.split}.csv, {path}")
 
 
 if __name__ == "__main__":
