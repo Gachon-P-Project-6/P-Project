@@ -25,6 +25,36 @@ import argparse, json, os, sys, time
 import common as C
 
 
+def detect_video(model, track_cfg, v, imgsz=1280, conf=0.1, target_fps=5.0):
+    """영상 1개 탐지·추적 → det.jsonl 한 줄의 본문 (video_name 등 기록용 키 제외). v는 common.Video와 같은 모양"""
+    from ultralytics.trackers.byte_tracker import BYTETracker
+    coco = len(model.names) == 80
+    step = max(1, round(v.fps / target_fps))
+    frames = []
+    tracker = BYTETracker(args=track_cfg)   # 영상마다 새 추적기
+    for i, fr in v.frames(step=step):
+        r = model.predict(fr, imgsz=imgsz, conf=conf, verbose=False)[0]
+        det = r.boxes.cpu().numpy()
+        tracks = tracker.update(det, fr)
+        tid = {int(t[-1]): int(t[4]) for t in tracks}   # 탐지 번호 → 트랙 id
+        boxes = []
+        for j, b in enumerate(r.boxes):
+            c = int(b.cls)
+            name_c = C.COCO_TO_OURS.get(c) if coco else model.names[c]
+            if name_c is None:
+                continue
+            boxes.append({"xyxy": [round(x, 1) for x in b.xyxy[0].tolist()], "cls": name_c,
+                          "score": round(float(b.conf), 3), "track_id": tid.get(j, -1)})
+        frames.append({"idx": i, "t": round(i / v.fps, 3), "boxes": boxes})
+    return {"src_fps": v.fps, "step": step, "width": v.width, "height": v.height, "frames": frames}
+
+
+def tracker_config(name="bytetrack.yaml"):
+    from ultralytics.utils import YAML, IterableSimpleNamespace
+    from ultralytics.utils.checks import check_yaml
+    return IterableSimpleNamespace(**YAML.load(check_yaml(name)))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default=C.DATA_ROOT)
@@ -45,13 +75,10 @@ def main():
     C.guard_split(args.split, args.allow_test)
 
     from ultralytics import YOLO
-    from ultralytics.trackers.byte_tracker import BYTETracker
-    from ultralytics.utils import YAML, IterableSimpleNamespace
-    from ultralytics.utils.checks import check_yaml
 
     # YOLO 단계는 v1 분할 기준 (YOLO를 v1 학습 세트로 학습했으므로, v1 개발 영상만 F1 모델로 탐지해야 그 영상을 안 본 모델이 된다)
     splits = C.load_splits("v1")
-    track_cfg = IterableSimpleNamespace(**YAML.load(check_yaml(args.tracker)))
+    track_cfg = tracker_config(args.tracker)
     prefixes = ("VS_",) if args.split == "test" else ("TS_",)
     vids = C.video_index(args.data, args.place, prefixes)
     names = sorted(v for v in vids if splits.get(v) == args.split)
@@ -79,25 +106,8 @@ def main():
         for n, name in enumerate(todo):
             t0 = time.time()
             with C.Video(*vids[name]) as v:
-                step = max(1, round(v.fps / args.target_fps))
-                frames = []
-                tracker = BYTETracker(args=track_cfg)   # 영상마다 새 추적기
-                for k, (i, fr) in enumerate(v.frames(step=step)):
-                    r = model.predict(fr, imgsz=args.imgsz, conf=args.conf, verbose=False)[0]
-                    det = r.boxes.cpu().numpy()
-                    tracks = tracker.update(det, fr)
-                    tid = {int(t[-1]): int(t[4]) for t in tracks}   # 탐지 번호 → 트랙 id
-                    boxes = []
-                    for j, b in enumerate(r.boxes):
-                        c = int(b.cls)
-                        name_c = C.COCO_TO_OURS.get(c) if coco else model.names[c]
-                        if name_c is None:
-                            continue
-                        boxes.append({"xyxy": [round(x, 1) for x in b.xyxy[0].tolist()], "cls": name_c,
-                                      "score": round(float(b.conf), 3), "track_id": tid.get(j, -1)})
-                    frames.append({"idx": i, "t": round(i / v.fps, 3), "boxes": boxes})
-                rec = {"video_name": name, "fold_model": args.fold_of_model, "weights": os.path.basename(args.weights),
-                       "src_fps": v.fps, "step": step, "width": v.width, "height": v.height, "frames": frames}
+                body = detect_video(model, track_cfg, v, args.imgsz, args.conf, args.target_fps)
+            rec = {"video_name": name, "fold_model": args.fold_of_model, "weights": os.path.basename(args.weights), **body}
             dt = time.time() - t0
             rec["elapsed_s"] = round(dt, 2)
             fo.write(json.dumps(rec, ensure_ascii=False) + "\n")

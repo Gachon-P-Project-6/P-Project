@@ -3,6 +3,19 @@
 블랙박스 영상에서 차량, 신호등, 횡단보도 등을 찾아 추적하고, 사고 상황(내 차 신호, 진입 순서, 상대 차 방향, 내 차 진행 방향, 충돌 시점)을 뽑는 부분입니다.
 뽑은 상황은 영상 모델(M2)의 유형 점수를 보정하는 데 쓰고, 데모 화면의 타임라인에도 표시합니다.
 
+## 현재 성능 (11/26, 개발 세트)
+
+| 항목 | 결과 | 목표 |
+|---|---|---|
+| 내 차 신호 색 (M1 채점기, 판정한 영상 기준) | 80.8% (판정 92.9%), 보류 포함 75.0% | 80% 이상, 판정 70% 이상 ✅ |
+| 진입 순서 (M1 채점기, 판정한 영상 기준) | 96.0% (판정 89.3%), 보류 포함 85.7% | 70% 이상 ✅ |
+| 상대 차량 식별 IoU ≥ 0.5 | 80.5% (기준선 66.3%), 학습 81.8% | 80% 이상 ✅ |
+| 시점(1인칭/3인칭) 판별 | 95.6%, 학습 94.1% | 97% 이상 (미달) |
+| 촬영 차량(A/B) 판별 | 73.0% (AUC 0.77) | - |
+| 객체 탐지 mAP@0.5 (공통 5종) | 0.56 / 0.61 (사전학습 0.34) | 사전학습보다 높음 ✅ |
+| 영상 1개 처리 시간 (`infer.py`) | 약 1.4초 (모델 불러오기 1.8초 별도) | 1분 이내 ✅ |
+| 충돌 시점 ±0.5초 | 정답 없음 (평가 못 함) | 클립 중앙 기준선 이상 |
+
 ## 하는 일
 
 1. **탐지와 추적**: YOLOv8s를 AI Hub 프레임 라벨로 추가 학습하고 ByteTrack으로 추적합니다. 영상은 5fps로 읽습니다.
@@ -95,11 +108,81 @@ P-Project 폴더에서 실행합니다. 원천 영상 zip은 `데이터/095.교�
 | 15 | `python situation/c3_rescore.py` | 설계 4.1절 M3 항을 사전확률에 붙여 유형·과실 채점 (영상 모델 없이 먼저 시험) |
 | 16 | `python situation/gt_det.py` 다음 `features.py --det situation/det_gt/gt.jsonl --out situation/features_gt.csv`, `train_attrs.py --features situation/features_gt.csv --out situation/out/gt --models situation/models/gt` | 오류 분해: 프레임 라벨 박스로 같은 특징·분류기를 돌림 |
 | 17 | `python situation/compare_pretrained.py` | 사전학습 YOLO와 추가 학습 YOLO 탐지 성능 비교 (공통 클래스 5종) |
+| 18 | `python situation/infer.py --video <영상.mp4>` | 영상 1개 → 상황 JSON (데모용, 아래 절) |
+| 19 | `python situation/predict_split.py --split test --allow-test` | 저장된 모델로 테스트 세트 예측 (재학습 없음, 아래 '테스트 세트 실행' 절) |
 
 테스트 영상은 스크립트에서 기본으로 막혀 있습니다 (2차 점검 이후 테스트 채점 때만 사용).
 
 **분할 버전:** 5~7단계(YOLO 학습 데이터, F1/F2 학습, 교차 탐지)는 분할 v1으로 했고, 8단계부터는 v2(`data_eval/splits/v2`, 중복 정리본)를 씁니다 (`common.SPLIT_VERSION`).
 v2 학습·개발 영상은 모두 v1 학습·개발 안에 있어서, 어느 영상이든 그 영상을 학습하지 않은 YOLO의 탐지 결과가 이미 있습니다. 그래서 다시 탐지하지 않아도 됩니다.
+
+## 영상 1개 추론 (infer.py, 데모용, 11/26)
+
+배치 스크립트와 **같은 함수와 저장된 모델**로 영상 파일 하나에서 바로 상황 JSON을 만듭니다. 라벨은 쓰지 않습니다.
+
+```
+python situation/infer.py --video 사고영상.mp4 --out result.json
+python situation/infer.py --video 사고영상.mp4 --type-probs m2_probs.json --out result.json   # M2 유형 확률이 있으면 설명용 JSON까지
+```
+
+```python
+from infer import SituationModel        # situation 폴더를 import 경로에 넣고
+m = SituationModel()                    # 모델은 서버 시작 때 한 번만 불러옴 (약 2초)
+res = m.run("사고영상.mp4", type_probs={"22": 0.71, "21": 0.15})   # type_probs는 없어도 됨
+res["situation"]   # 상세 상황 (출력 형식 2와 같음 + my_side: 촬영 차량 A/B와 확률)
+res["explain"]     # 설명용 (출력 형식 1과 같음, type_probs를 줄 때만)
+res["det"]         # 프레임별 박스 (화면에 상대 차 박스를 그릴 때, counterpart.track_ids로 고름)
+res["timing"]      # 단계별 처리 시간
+```
+
+- 필요한 파일: `runs/F1/weights/best.pt`(YOLO), `models/` 아래 `picker`, `viewpoint`, `ego`, `attr_*`의 `.txt`·`.json`. GitHub에 없으므로 팀 드라이브에서 받습니다.
+- 확인: 개발 영상 6개를 mp4 파일로 넣어 배치 결과와 비교했을 때 탐지 박스, 시점, 충돌 프레임, 상대 차, 속성 확률, 촬영 차량 확률이 모두 같았습니다.
+- 처리 시간: 영상 1개(10초)당 약 1.4초 (탐지 약 1.0초, 광류 0.35초, 특징·판별 0.01초). 첫 영상은 GPU 준비로 약 4초.
+- 영상 모델과 합칠 때 유형 순위는 M2 확률 그대로입니다 (C3 결합 가중치 0, 아래 C3 절).
+
+## 테스트 세트 실행 (설정 고정, 11/26)
+
+테스트는 설정을 고정한 뒤 한 번만 평가합니다. 다시 학습하지 않고 아래 모델로만 예측합니다 (`predict_split.py`는 `infer.py`와 같은 코드이고, 개발 세트 450개에 돌려 배치 결과와 모든 값이 같음을 확인했습니다).
+
+```
+python situation/detect.py --split test --allow-test --weights situation/runs/F1/weights/best.pt --fold-of-model F1
+python situation/flow.py --det situation/det/test_F1.jsonl
+python situation/predict_split.py --split test --allow-test
+python situation/export_preds.py --split test --allow-test
+python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.csv --split test                (자동 정답)
+python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.csv --split test --gold human   (사람 정답 100개)
+```
+
+| 고정한 것 | 값 (sha256 앞 12자리) |
+|---|---|
+| YOLO `runs/F1/weights/best.pt` | 596368031fe8 (입력 1280, 확신도 0.1, 초당 5프레임, ByteTrack 기본 설정) |
+| 박스 점수 하한 / 트랙 잇기 | 0.25 / 1초, IoU 0.3 |
+| 상대 차 고르기 `models/picker.txt` | db23e830f2e7 |
+| 시점 `models/viewpoint.txt` | d1c378e43678 (온도 1.20) |
+| 촬영 차량 `models/ego.txt` | 83948f746b7f (온도 1.05) |
+| 내 차 신호 `models/attr_my_signal.txt` | 5ce4d6fd7eb4 (온도 1.80, 신호등 3프레임 미만이면 unknown) |
+| 진입 순서 `models/attr_my_entry.txt` | 45be9a974d4f (온도 1.85, 확신도 0.47 미만이면 unknown) |
+| 상대 방향 `models/attr_other_direction.txt` | abc71e979ae9 (온도 1.35) |
+| 내 차 진행 `models/attr_my_progress.txt` | 3e1e960a4c7c (온도 1.45) |
+
+## 광류 다시 계산 (11/26)
+
+`infer.py`를 배치 결과와 대조하다가, `flow.jsonl`이 11/9 재탐지 **이전**의 박스(추적된 박스만)로 계산돼 있던 것을 찾았습니다. 광류는 물체 박스 영역을 빼고 재는데, 그 박스가 예전 것이었습니다.
+학습 특징과 실제 추론 특징이 어긋나므로 지금 탐지 결과로 광류를 다시 계산하고 특징 → 시점 → 속성 → 촬영 차량을 모두 다시 학습했습니다.
+
+| 항목 (개발 세트) | 전 | 후 |
+|---|---|---|
+| 신호 색, 판정한 영상 기준 (M1 채점기) | 78.6% (판정 92.0%) | 80.8% (판정 92.9%) |
+| 진입 순서, 판정한 영상 기준 (M1 채점기) | 95.8% (판정 85.7%) | 96.0% (판정 89.3%) |
+| 진입 순서 (학습 교차 예측, 커버리지 / 정확도) | 86.3% / 72.4% | 93.8% / 72.5% (확신도 문턱 0.51 → 0.47) |
+| 상대 방향 (학습 교차 예측) | 79.9% | 80.4% |
+| 내 차 진행 (학습 교차 예측) | 81.8% | 81.9% |
+| 시점 (개발 / 학습) | 95.6% / 94.4% | 95.6% / 94.1% |
+| 촬영 차량 (개발 정확도 / AUC) | 72.2% / 0.75 | 73.0% / 0.77 |
+| 오라클 장소 + M3 결합 Top-1 (학습 / 개발) | 57.5% / 61.8% | 57.2% / 58.9% |
+| M2 20에폭 + M3 (교차 검증) | μ = 0 | μ = 0 (다섯 겹 모두) |
+
+- 속성 정확도는 같거나 조금 올랐습니다. 오라클 장소 + M3의 개발 Top-1은 2.9%p 내려갔지만 표본이 큰 학습 교차 예측은 거의 같아서(57.5 → 57.2%) 개발 세트의 흔들림으로 봅니다.
 
 ## 사전학습 YOLO와 비교 (11/26, 계획서 6.1)
 

@@ -150,6 +150,27 @@ class Video:
             os.remove(self.path)
 
 
+class VideoFile(Video):
+    """zip이 아닌 일반 영상 파일 (infer.py, 데모용). Video와 같은 방식으로 프레임을 읽는다"""
+
+    def __init__(self, path):
+        self.path = path
+
+    def __enter__(self):
+        import cv2
+        cap = cv2.VideoCapture(self.path)
+        if not cap.isOpened():
+            raise ValueError(f"영상을 열 수 없습니다: {self.path}")
+        self.fps = cap.get(cv2.CAP_PROP_FPS) or 15.0
+        self.width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        self.height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        cap.release()
+        return self
+
+    def __exit__(self, *exc):
+        pass   # 사용자 파일은 지우지 않는다
+
+
 def read_frame_labels(zip_members):
     """label_index()의 한 항목 {zip 경로: [JSON...]} → {sequence_frame_number: dict}. 같은 번호가 겹치면 먼저 읽은 것"""
     import json

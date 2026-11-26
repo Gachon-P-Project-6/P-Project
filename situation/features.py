@@ -337,6 +337,62 @@ def biggest_at(v, tr, kc):
     return max(bs, key=lambda b: b["area"])["tid"] if bs else None
 
 
+def prepare(rec, flow):
+    """det.jsonl 한 줄 + 광류 한 줄 → 충돌 시각, 트랙, 상대 후보"""
+    v = VideoDet(rec, flow)
+    tr = v.tracks()
+    kc, cs, amax, jmax = collision_time(v)
+    return dict(v=v, tr=tr, kc=kc, coll=(cs, amax, jmax), cands=cand_features(v, tr, kc))
+
+
+def pick_counterpart(d, model):
+    """상대 차 트랙 id (후보가 없으면 None)"""
+    if not d["cands"]:
+        return None
+    p = model.predict(np.array([[f[c] for c in CAND_COLS] for _, f in d["cands"]], float))
+    return d["cands"][int(np.argmax(p))][0]
+
+
+def feature_row(d, cp, extra=None):
+    """영상 1개의 특징 dict. extra(정답 관련 열)는 cp_track_ids 다음에 넣는다 (features.csv 열 순서 유지)"""
+    v, kc = d["v"], d["kc"]
+    tc = float(v.t[kc])
+    r = {"t_c": tc, "frame_c": v.frames[kc][0], "coll_score": d["coll"][0], "coll_area": d["coll"][1],
+         "coll_jerk": d["coll"][2], "has_flow": int(v.has_flow), "n_cands": len(d["cands"]),
+         "cp_track": cp if cp is not None else "",
+         "cp_track_ids": "|".join(map(str, sorted({o[3]["tid0"] for o in d["tr"][cp]}))) if cp is not None else ""}
+    r.update(extra or {})
+    # (a) 신호등
+    t_in = ego_entry_time(v)
+    wins = {"all": range(len(v.frames)), "pre3": window(v, tc - 3, tc), "pre1": window(v, tc - 1, tc),
+            "entry": window(v, t_in - 1.5, t_in + 0.5) if t_in is not None else []}
+    for w, ks in wins.items():
+        share, n = light_votes(v, ks)
+        for c, x in share.items():
+            r[f"light_{w}_{c}"] = x
+        if w in ("all", "pre3"):
+            r[f"light_{w}_n"] = n
+    # (b) 내 차 진입
+    r["has_crosswalk"] = int(t_in is not None)
+    r["ego_entry_dt"] = nan_if_none(None if t_in is None else t_in - tc)
+    # (c) 상대 트랙
+    if cp is not None:
+        f = track_features(v, d["tr"][cp], tc)
+        r.update(f)
+        r["cp_first_minus_entry"] = f["cp_dt_first"] - r["ego_entry_dt"] if t_in is not None else float("nan")
+        r["cp_center_minus_entry"] = f["cp_dt_center"] - r["ego_entry_dt"] if t_in is not None else float("nan")
+    # (d) 내 차 움직임
+    r.update(ego_motion(v, kc))
+    # (e) 시점 판별용
+    r.update(pov_features(v, tc))
+    return r
+
+
+def csv_value(x):
+    """features.csv에 쓰는 값 (실수는 소수 넷째 자리, NaN은 빈칸). infer.py도 같은 값을 쓴다"""
+    return round(x, 4) if isinstance(x, float) and not math.isnan(x) else ("" if isinstance(x, float) else x)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--det", nargs="+", default=[os.path.join(C.HERE, "det", f) for f in
@@ -344,6 +400,7 @@ def main():
     ap.add_argument("--flow", default=os.path.join(C.HERE, "flow.jsonl"))
     ap.add_argument("--party", default=os.path.join(C.HERE, "party.jsonl"))
     ap.add_argument("--out", default=os.path.join(C.HERE, "features.csv"))
+    ap.add_argument("--models", default=os.path.join(C.HERE, "models"), help="상대 차 고르기 모델 저장 위치 (infer.py가 씀)")
     args = ap.parse_args()
 
     dets, flows, party = load_jsonl(args.det), load_jsonl([args.flow]), load_jsonl([args.party])
@@ -353,12 +410,10 @@ def main():
     # 1. 영상마다 충돌 시각과 상대 후보
     vids = {}
     for name, rec in dets.items():
-        v = VideoDet(rec, flows.get(name))
-        tr = v.tracks()
-        kc, cs, amax, jmax = collision_time(v)
-        cands = cand_features(v, tr, kc)
-        truth, tiou = match_truth(v, tr, party.get(name)) if splits.get(name) in ("train", "dev") else (None, 0.0)
-        vids[name] = dict(v=v, tr=tr, kc=kc, coll=(cs, amax, jmax), cands=cands, truth=truth, tiou=tiou)
+        d = prepare(rec, flows.get(name))
+        d["truth"], d["tiou"] = (match_truth(d["v"], d["tr"], party.get(name)) if splits.get(name) in ("train", "dev")
+                                 else (None, 0.0))
+        vids[name] = d
 
     # 2. 상대 트랙 고르기 모델 (학습 세트 5겹 교차 예측)
     def rows(names):
@@ -375,6 +430,11 @@ def main():
     train_names = [n for n in vids if splits.get(n) == "train"]
     models = {k: fit_picker(*rows([n for n in train_names if C.group_fold(n) != k])) for k in range(5)}
     models["all"] = fit_picker(*rows(train_names))
+    os.makedirs(args.models, exist_ok=True)
+    with open(os.path.join(args.models, "picker.txt"), "w", encoding="utf-8") as f:   # save_model은 한글 경로에 못 씀
+        f.write(models["all"].model_to_string())
+    with open(os.path.join(args.models, "picker.json"), "w", encoding="utf-8") as f:
+        json.dump({"features": CAND_COLS, "merge_gap": MERGE_GAP, "merge_iou": MERGE_IOU, "min_score": MIN_SCORE}, f)
 
     hit = collections.Counter()
     out_rows = []
@@ -384,10 +444,7 @@ def main():
         tc = float(v.t[kc])
         sp = splits.get(name, "")
         m = models[C.group_fold(name)] if sp == "train" else models["all"]
-        cp = None
-        if d["cands"]:
-            p = m.predict(np.array([[f[c] for c in CAND_COLS] for _, f in d["cands"]], float))
-            cp = d["cands"][int(np.argmax(p))][0]
+        cp = pick_counterpart(d, m)
         if d["truth"] is not None and d["tiou"] >= 0.3 and labels.get(name, {}).get("pov") == "1":
             gt = label_boxes(party.get(name))
             base = biggest_at(v, d["tr"], kc)
@@ -397,36 +454,9 @@ def main():
             hit[(sp, "기준선 IoU≥0.5")] += base is not None and track_label_iou(d["tr"][base], gt) >= 0.5
 
         r = {"video_name": name, "split": sp, "pov": labels.get(name, {}).get("pov", ""),
-             "ego": party.get(name, {}).get("ego", ""), "type": labels.get(name, {}).get("type", ""),
-             "t_c": tc, "frame_c": v.frames[kc][0], "coll_score": d["coll"][0], "coll_area": d["coll"][1],
-             "coll_jerk": d["coll"][2], "has_flow": int(v.has_flow), "n_cands": len(d["cands"]),
-             "cp_track": cp if cp is not None else "",
-             "cp_track_ids": "|".join(map(str, sorted({o[3]["tid0"] for o in d["tr"][cp]}))) if cp is not None else "",
-             "cp_truth": d["truth"] if d["truth"] is not None else "",
-             "cp_truth_iou": round(d["tiou"], 3)}
-        # (a) 신호등
-        t_in = ego_entry_time(v)
-        wins = {"all": range(len(v.frames)), "pre3": window(v, tc - 3, tc), "pre1": window(v, tc - 1, tc),
-                "entry": window(v, t_in - 1.5, t_in + 0.5) if t_in is not None else []}
-        for w, ks in wins.items():
-            share, n = light_votes(v, ks)
-            for c, x in share.items():
-                r[f"light_{w}_{c}"] = x
-            if w in ("all", "pre3"):
-                r[f"light_{w}_n"] = n
-        # (b) 내 차 진입
-        r["has_crosswalk"] = int(t_in is not None)
-        r["ego_entry_dt"] = nan_if_none(None if t_in is None else t_in - tc)
-        # (c) 상대 트랙
-        if cp is not None:
-            f = track_features(v, d["tr"][cp], tc)
-            r.update(f)
-            r["cp_first_minus_entry"] = f["cp_dt_first"] - r["ego_entry_dt"] if t_in is not None else float("nan")
-            r["cp_center_minus_entry"] = f["cp_dt_center"] - r["ego_entry_dt"] if t_in is not None else float("nan")
-        # (d) 내 차 움직임
-        r.update(ego_motion(v, kc))
-        # (e) 시점 판별용
-        r.update(pov_features(v, tc))
+             "ego": party.get(name, {}).get("ego", ""), "type": labels.get(name, {}).get("type", "")}
+        r.update(feature_row(d, cp, extra={"cp_truth": d["truth"] if d["truth"] is not None else "",
+                                           "cp_truth_iou": round(d["tiou"], 3)}))
         out_rows.append(r)
 
     cols = list(dict.fromkeys(k for r in out_rows for k in r))
@@ -434,8 +464,7 @@ def main():
         w = csv.DictWriter(f, fieldnames=cols, restval="")
         w.writeheader()
         for r in out_rows:
-            w.writerow({k: (round(x, 4) if isinstance(x, float) and not math.isnan(x) else ("" if isinstance(x, float) else x))
-                        for k, x in r.items()})
+            w.writerow({k: csv_value(x) for k, x in r.items()})
     print(f"\n특징 {len(cols)}열, 영상 {len(out_rows)}개 → {args.out}")
     print("\n[상대 트랙 고르기] 1인칭 중 라벨 상대 차와 IoU 0.3 이상 트랙이 있는 영상 기준")
     print("  ID 일치 = 라벨과 가장 많이 겹치는 트랙을 고름 / IoU≥0.5 = 고른 트랙이 라벨 상대 차와 평균 IoU 0.5 이상 (설계 12.1 지표)")
