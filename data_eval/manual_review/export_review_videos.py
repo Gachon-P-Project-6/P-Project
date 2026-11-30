@@ -2,6 +2,7 @@
 M1 데이터·평가 - 검토할 영상 꺼내기 (export_review_videos.py)
 
 review_list.csv의 영상 160개를 원천데이터 zip에서 꺼내 review_videos 폴더에 저장한다.
+충돌 시점용: --list manual_review/collision_list.csv --out manual_review/collision_videos
 파일 이름 앞에 시트 번호를 붙여서(001_, 002_ …) 평가자가 순서대로 볼 수 있게 한다.
 이 폴더(약 1.2GB)를 두 평가자에게 공유 드라이브로 전달한다. (GitHub에 올리지 않음)
 

@@ -442,6 +442,28 @@ python manual_review/manual_agreement.py
 ```
 → `agreement_report.md`(보고서용 표), `disagreements.csv`(다시 보고 합의할 영상)
 
+## 충돌 시점 정답 (M3 요청)
+
+AI Hub 라벨에는 충돌 프레임이 없어 M3의 충돌 시점 추정을 채점할 수 없다. 개발 세트(v2) 1인칭 영상 60개에 사람이 충돌 시각을 표시한다. 평가자 1명.
+
+| 파일 | 내용 |
+|---|---|
+| `make_collision_set.py` | 개발 세트 1인칭 388개에서 교차로 종류 비율대로 60개 고르기 (seed 11) → `collision_list.csv` |
+| `collision_list.csv` | 번호 ↔ 영상 이름 (T자형 15, 사거리 신호등없음 16, 사거리 신호등있음 25, 회전 4) |
+| `collision_tool.html` | 브라우저(크롬·엣지)에서 여는 표시 도구. 0.01초·프레임 단위로 넘겨 보며 Enter로 표시, 자동 저장, CSV 내려받기 |
+| `evaluate_collision.py` | 사람 표시 vs M3 추정 vs 기준선(클립 중앙): ±0.5초·±1초 안 비율, 평균·중앙값 오차, 짝 부트스트랩 |
+
+표시 기준: 두 차가 처음 닿는 프레임. 가려지면 차체가 흔들리기 시작하는 프레임. 안 보이면 '충돌 안 보임'(채점에서 뺌). 확신 정도는 확실/애매로 남겨 '확실'만 따로도 채점한다.
+
+```
+python manual_review/export_review_videos.py --data "<원천데이터 폴더>\095.교통사고 영상 데이터\01.데이터" --list manual_review/collision_list.csv --out manual_review/collision_videos
+```
+→ `collision_tool.html`을 열고 `collision_videos/` 영상 60개를 한꺼번에 불러와 표시 → 내려받은 `collision_labels.csv`를 `manual_review/`에 둠 →
+```
+python manual_review/evaluate_collision.py --pred <M3 situation_dev.jsonl 또는 video_name,collision_s CSV>
+```
+→ `manual_review/collision_report.md`
+
 ---
 
 # 야간 영상 표시 (brightness.py)
@@ -565,12 +587,12 @@ write_predictions("predictions/proposed_dev_seed1.csv", dev.video_names, type_pr
 
 팀 규칙: **코드만 올리고 산출물은 올리지 않는다.** AI Hub 데이터와 거기서 나온 파일도 재배포하면 안 되므로 올리지 않는다.
 
-| 올림 (38개, 약 0.5MB) | 안 올림 (`.gitignore`) |
+| 올림 (52개, 약 0.8MB) | 안 올림 (`.gitignore`) |
 |---|---|
 | 코드 `.py`, `run_b3.bat`, `b3_official/` | 영상·zip, `frames/` (약 2GB, 팀 공유 드라이브) |
 | `README.md`, `PREDICTION_FORMAT.md`, `requirements*.txt` | `labels.csv`, `situation_labels.csv` (AI Hub 라벨에서 나옴) |
 | 공통 설정: `label_space.json`, `type_table.csv`, `confusable_groups.csv`, `situation_types.csv`, `splits/v1/*`, `splits/v2/*` | `runs/`, `predictions/`, `results/`, `figures/`, `*.pt` (산출물) |
-| `manual_review/review_list.csv`와 `.py` 3개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
+| `manual_review/review_list.csv`, `collision_list.csv`, `collision_tool.html`과 `.py` 5개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
 
 - 공통 설정 파일은 작고(영상 ID·번호표만 담음) 팀 전원이 같은 번호와 같은 분할을 써야 하므로 함께 올린다. 팀에서 다르게 정하면 이 파일들은 공유 드라이브로 옮긴다.
 - 설치: `pip install -r requirements.txt` (학습할 때는 `-r requirements-train.txt`와 PyTorch를 추가로 설치)
