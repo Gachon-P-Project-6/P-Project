@@ -49,6 +49,7 @@ class VideoDet:
 
     def __init__(self, rec, flow):
         self.W, self.H, self.fps = rec["width"], rec["height"], rec["src_fps"]
+        self.step = rec.get("step", 3)
         self.frames = []
         for fr in rec["frames"]:
             bs = []
@@ -129,6 +130,28 @@ def collision_time(v):
     s = area / (area.max() or 1) + 0.5 * jerk / (jerk.max() or 1)
     k = int(np.argmax(s))
     return k, float(s[k]), float(area.max()), float(jerk.max())
+
+
+REPORT_WIN = 0.75   # 초. 출력용 충돌 시각은 클립 중앙 ±0.75초 안에서 찾는다
+
+
+def collision_report(v):
+    """(12/1 추가) 출력용 충돌 시각: 클립 중앙 ±REPORT_WIN초 안에서 광류 크기가 가장 급하게 변한 프레임.
+    AI Hub 클립은 사고 시점 앞뒤 5초로 잘려 있고(데모도 사고 시점 앞뒤 5초를 자름), 사람이 표시한 충돌 시각
+    (개발 56건)과 비교하면 collision_time()의 시각은 클립 중앙보다 못했다 (±0.5초 44.6% 대 51.8%).
+    신호 후보·범위 36개를 leave-one-out으로 고르면 다섯 겹 모두 이 설정이 골라졌고 ±0.5초 58.9%였다 (README 충돌 시점 절).
+    collision_time()의 시각은 다른 특징의 기준점으로 그대로 쓴다 (바꾸면 검증한 속성 모델이 달라짐).
+    광류가 없으면 클립 중앙."""
+    center = (v.t[-1] + v.step / v.fps) / 2
+    m = np.abs(v.t - center) <= REPORT_WIN
+    if not v.has_flow or not m.any():
+        k = int(np.argmin(np.abs(v.t - center)))
+    else:
+        mag = v.flow[:, 2]
+        dmag = np.abs(np.diff(mag, prepend=mag[:1]))
+        idx = np.nonzero(m)[0]
+        k = int(idx[np.argmax(dmag[idx])])
+    return k
 
 
 def cand_features(v, tr, kc):
@@ -385,6 +408,10 @@ def feature_row(d, cp, extra=None):
     r.update(ego_motion(v, kc))
     # (e) 시점 판별용
     r.update(pov_features(v, tc))
+    # 출력용 충돌 시각 (특징 아님, train_attrs의 META)
+    kr = collision_report(v)
+    r["coll_report_t"] = float(v.t[kr])
+    r["coll_report_frame"] = v.frames[kr][0]
     return r
 
 

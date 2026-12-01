@@ -119,14 +119,14 @@ class SituationModel:
         p_A = float(pe[0])
         situation = {
             "video_name": name, "viewpoint": int(vp), "viewpoint_prob_first": round(float(pv[0]), 3),
-            "collision": {"frame": int(raw["frame_c"]), "time_s": float(raw["t_c"]),
+            "collision": {"frame": int(raw["coll_report_frame"]), "time_s": float(raw["coll_report_t"]),
                           "confidence": round(min(1.0, float(raw["coll_score"]) / 1.5), 3)},
             "counterpart": ({"track_id": int(cp), "track_ids": [int(x) for x in raw["cp_track_ids"].split("|")],
                              "category": ["vehicle", "two-wheeled-vehicle", "bike"][int(raw["cp_cls"])]}
                             if cp is not None else None),
             "my_side": ({"side": "A" if p_A >= 0.5 else "B", "prob": round(max(p_A, 1 - p_A), 3)} if first else None),
             "attributes": attributes,
-            "evidence_frames": [int(raw["frame_c"])],
+            "evidence_frames": [int(raw["coll_report_frame"])],
         }
         situation["_p_A"] = p_A          # predict_split.py가 ego_<split>.csv에 쓰고 지운다
         return situation

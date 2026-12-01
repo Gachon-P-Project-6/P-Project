@@ -39,7 +39,8 @@ ATTRS = {
 SIGNAL = {"green": "green", "green_left": "green_left", "red": "red", "yellow": "yellow"}
 FLIP = {"first": "later", "later": "first", "simultaneous": "simultaneous"}
 MIRROR = {"left": "right", "right": "left", "opposite": "opposite"}
-META = {"video_name", "split", "fold", "pov", "ego", "type", "cp_track", "cp_track_ids", "cp_truth", "cp_truth_iou", "frame_c"}
+META = {"video_name", "split", "fold", "pov", "ego", "type", "cp_track", "cp_track_ids", "cp_truth", "cp_truth_iou", "frame_c",
+        "coll_report_t", "coll_report_frame"}   # 출력용 충돌 시각은 특징이 아님
 NFOLD = 5
 CONF_GATE = {"my_entry": 0.72}   # 목표 덮인 정확도 (설계 0.70 + 여유 0.02)
 
@@ -195,7 +196,8 @@ def main():
                     continue
                 first = r["_vp"] == "1"
                 rec = {"video_name": r["video_name"], "viewpoint": int(r["_vp"]) if r["_vp"] else None,
-                       "collision": {"frame": int(r["frame_c"]), "time_s": float(r["t_c"]),
+                       "collision": {"frame": int(r.get("coll_report_frame") or r["frame_c"]),
+                                     "time_s": float(r.get("coll_report_t") or r["t_c"]),
                                      "confidence": round(min(1.0, float(r["coll_score"]) / 1.5), 3)},
                        "counterpart": ({"track_id": int(r["cp_track"]),
                                         "track_ids": [int(x) for x in r["cp_track_ids"].split("|")] if r.get("cp_track_ids") else [int(r["cp_track"])],
@@ -203,7 +205,7 @@ def main():
                                        if r["cp_track"] != "" else None),
                        "attributes": {a: {"probs": {c: round(float(x), 3) for c, x in zip(cl, probs[a][i])},
                                           "unknown": bool(unknown[a][i] or not first)} for a, cl in ATTRS.items()},
-                       "evidence_frames": [int(r["frame_c"])]}
+                       "evidence_frames": [int(r.get("coll_report_frame") or r["frame_c"])]}
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         print(f"저장: {path}")
 
