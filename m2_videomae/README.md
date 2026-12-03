@@ -109,6 +109,17 @@ python m2_videomae/train_multitask_template.py --name m2_example --seed 1 --pred
 
 테스트 세트도 예측하려면 `--predict-test`를 추가합니다.
 
+개발 세트 예측 파일을 유지하고 **테스트 세트만 예측**하려면 `--predict-only --test-only`를 사용합니다.
+다음은 저장된 시드 2 최적 모델로 테스트 CSV·NPZ·메타데이터만 생성하는 명령입니다.
+재학습하지 않으며 모델 가중치와 학습 설정을 변경하지 않습니다. 전체 평가에는 `--limit`를 넣지 않습니다.
+
+```powershell
+python m2_videomae/train_multitask_template.py --name m2_ep20 --seed 2 --predict-only --test-only
+```
+
+결과는 `m2_videomae/predictions/m2_ep20_test_seed2.csv`, `.npz`, `_metadata.json`으로 저장됩니다.
+`--predict-test`는 기존 동작대로 dev와 test를 모두 예측하고, `--test-only`는 dev 예측을 건너뜁니다.
+
 ## 단일 영상 추론
 
 프로젝트 루트에서 실행합니다. 온도 보정과 M3 보정은 적용하지 않습니다.
@@ -278,6 +289,21 @@ Seed 2에서는 λ=0.25 또는 0.5일 때 Top-1이 유형 헤드 단독보다 0.
 현재 디코더는 클래스 순서를 유지하는 기존 v1 라벨 공간의 유효 조합을 사용합니다.
 평가 코드는 v2 학습 조합을 기준으로 검사하므로, 이 실험의 invalid_output_rate는
 0이 아닐 수 있습니다. 운영용 조합 목록의 기준 버전은 후속 통합 전에 합의해야 합니다.
+
+## 최종 테스트 모델 및 예측 제출
+
+최종 테스트 모델은 **`m2_ep20` 시드 2**로 확정했습니다.
+20에폭 학습 중 개발 세트 유형 Top-1이 가장 높았던 **15에폭의 `best.pt`**를 사용합니다.
+저장된 모델로 v2 테스트 세트 645건을 예측했으며, 유형 헤드 단독 출력을 사용했습니다.
+조합 제한 디코딩, M3 보정 및 온도 보정은 이 제출 결과에 적용하지 않았습니다.
+
+다음 두 파일을 구글 드라이브의
+`M1_데이터평가_공유/data_eval/predictions` 폴더에 업로드했습니다.
+
+- `m2_ep20_test_seed2.csv`: 영상별 유형 헤드 상위 3개 유형과 확률. M1 공통 평가용
+- `m2_ep20_test_seed2.npz`: 영상 ID, 6개 헤드의 전체 확률과 클래스 코드
+
+로컬 예측 파일은 `m2_videomae/predictions/`에 있습니다.
 
 ## 데이터 및 산출물 관리
 

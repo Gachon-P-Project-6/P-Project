@@ -156,14 +156,17 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="시험용: 학습·개발 영상을 N개로 줄임")
     ap.add_argument("--predict-test", action="store_true")
     ap.add_argument("--predict-only", action="store_true", help="학습 없이 best.pt로 예측만")
+    ap.add_argument("--test-only", action="store_true", help="--predict-only와 함께 사용: dev를 건너뛰고 test만 예측")
     args = ap.parse_args()
+    if args.test_only and not args.predict_only:
+        ap.error("--test-only는 --predict-only와 함께 사용하세요.")
 
     run_dir = os.path.join(HERE, "runs", f"{args.name}_seed{args.seed}")
     config_path = os.path.join(run_dir, "config.json")
     if args.predict_only:
         with open(config_path, encoding="utf-8") as f:
             train_config = json.load(f)
-        # Restore model/preprocessing settings; keep inference runtime options.
+        # 모델과 전처리는 학습 설정을 복원하고 예측 실행 옵션은 유지한다.
         args.checkpoint = train_config["checkpoint"]
         args.resize = train_config["resize"]
 
@@ -251,8 +254,8 @@ def main():
         print(f"최고 개발 Top-1 {best_acc:.4f} → {best_path}")
 
     model.load_state_dict(torch.load(best_path, map_location=device))
-    targets = [("dev", dev_loader)]
-    if args.predict_test:
+    targets = [] if args.test_only else [("dev", dev_loader)]
+    if args.predict_test or args.test_only:
         targets.append(("test", dl(mk("test", False), False)))
     for split, loader in targets:
         _, names, _, probabilities = predict(model, loader, device, amp, collect_all=True)
