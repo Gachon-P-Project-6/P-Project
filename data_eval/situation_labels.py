@@ -8,11 +8,12 @@ M1 데이터·평가 - 신호 색·진입 순서 정답 자동 생성 (situation
 를 읽어 영상마다 정답을 만든다. 상황 추출(M3)의 신호 색·진입 순서 결과를 채점할 때 쓴다.
 
 1인칭 영상의 '내 차'(촬영 차량)를 A·B 중 어느 쪽으로 볼지 (--me-rule):
-    low_fault (기본): 과실이 더 적은 쪽을 촬영 차량으로 본다 (rate_A < 50 → A, 그 외 → B).
-    spec      (이전 규칙): 데이터 설명서대로 항상 B ('1인칭의 경우 본인을 사고객체 B로 간주').
-  수작업 검토(영상 160개, 평가자 1명)에서 spec 규칙은 사람 판단과 신호 60%, 진입 순서 64%만 일치했고,
-  low_fault 규칙은 신호 81%, 진입 순서 82% 일치했다. 실제 라벨에서는 설명서와 달리
-  피해 차량(과실이 적은 쪽) 블랙박스가 A로 들어간 경우가 많기 때문으로 보인다.
+    frame     (기본): 프레임 라벨에서 화면에 박스가 없는 쪽을 촬영 차량으로 본다 (ego_side.py → ego_sides.csv,
+                      M3 situation/party.py와 같은 규칙). 정할 수 없는 영상(약 5%)만 low_fault로 채운다.
+    low_fault       : 과실이 더 적은 쪽을 촬영 차량으로 본다 (rate_A < 50 → A, 그 외 → B).
+    spec            : 데이터 설명서대로 항상 B ('1인칭의 경우 본인을 사고객체 B로 간주').
+  수작업 검토(영상 160개)와 비교한 일치율: spec 신호 60% / 진입 순서 64%, low_fault 81% / 82%,
+  frame(+low_fault) 84% / 97%. 설명서와 달리 촬영 차량이 A인 영상이 절반이 넘는다.
   영상마다 고른 쪽은 me_side 열에 남긴다.
 
 신호 값:
@@ -80,9 +81,15 @@ def main():
     ap.add_argument("--splits", default=os.path.join(HERE, "splits", "v2"))
     ap.add_argument("--out-types", default=os.path.join(HERE, "situation_types.csv"))
     ap.add_argument("--out", default=os.path.join(HERE, "situation_labels.csv"))
-    ap.add_argument("--me-rule", default="low_fault", choices=["low_fault", "spec"])
+    ap.add_argument("--me-rule", default="frame", choices=["frame", "low_fault", "spec"])
+    ap.add_argument("--ego", default=os.path.join(HERE, "ego_sides.csv"), help="ego_side.py 결과")
     args = ap.parse_args()
 
+    ego_of = {}
+    if args.me_rule == "frame":
+        if not os.path.exists(args.ego):
+            raise SystemExit(f"{args.ego}가 없습니다. 먼저 python ego_side.py --data <01.데이터 폴더> 를 실행하세요.")
+        ego_of = {r["video_name"]: r["ego"] for r in read_csv(args.ego)}
     tt = {int(r["type"]): r for r in read_csv(args.type_table)}
     labels = read_csv(args.labels)
     split_of = {}
@@ -121,6 +128,8 @@ def main():
         if r["pov"] == "1":
             if args.me_rule == "spec":
                 me = "B"
+            elif args.me_rule == "frame" and ego_of.get(r["video_name"]) in ("A", "B"):
+                me = ego_of[r["video_name"]]
             else:
                 me = "A" if float(r["rate_A"] or 50) < 50 else "B"
             other = "B" if me == "A" else "A"

@@ -193,7 +193,7 @@ def main():
             c["p_holm"] = adj
             better = c["diff"] > 0 if c["higher_is_better"] else c["diff"] < 0
             sig = adj < args.alpha and not (c["ci_low"] <= 0 <= c["ci_high"])
-            c["verdict"] = ("기준이 유의하게 우수" if better else "기준이 유의하게 열등") if sig else "판단 불가"
+            c["verdict"] = (f"{args.reference}가 유의하게 우수" if better else f"{args.reference}가 유의하게 열등") if sig else "판단 불가"
 
     # 저장
     mcols = ["method", "n_seeds", "seeds"] + [f"{k}_{s}" for k in METRICS for s in ("mean", "min", "max", "ci_low", "ci_high")]
