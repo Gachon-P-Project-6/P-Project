@@ -12,7 +12,7 @@
 | 내 차 신호 색 (M1 채점기, 판정한 영상 기준) | 80.0% (판정 92.9%), 보류 포함 74.3% (최빈값 69.0%) | 80% 이상, 판정 70% 이상 ✅ |
 | 진입 순서 (M1 채점기, 판정한 영상 기준) | 96.0% (판정 89.3%), 보류 포함 85.7% (최빈값 82.1%) | 70% 이상 ✅ |
 | 상대 차량 식별 IoU ≥ 0.5 | 80.5% (기준선 66.3%), 학습 81.8% | 80% 이상 ✅ |
-| 시점(1인칭/3인칭) 판별 | 95.6%, 학습 94.1% | 97% 이상 (미달) |
+| 시점(1인칭/3인칭) 판별 | M3 모델 95.6% → **M2 시점 헤드를 씀: 97.6%** (12/6) | 97% 이상 ✅ |
 | 촬영 차량(A/B) 판별 | 73.0% (AUC 0.77) | - |
 | 객체 탐지 mAP@0.5 (공통 5종) | 0.56 / 0.61 (사전학습 0.34) | 사전학습보다 높음 ✅ |
 | 영상 1개 처리 시간 (`infer.py`) | 약 1.4초 (모델 불러오기 1.8초 별도) | 1분 이내 ✅ |
@@ -159,6 +159,7 @@ res["timing"]      # 단계별 처리 시간
 - 확인: 개발 영상 6개를 mp4 파일로 넣어 배치 결과와 비교했을 때 탐지 박스, 시점, 충돌 프레임, 상대 차, 속성 확률, 촬영 차량 확률이 모두 같았습니다.
 - 처리 시간: 영상 1개(10초)당 약 1.4초 (탐지 약 1.0초, 광류 0.35초, 특징·판별 0.01초). 첫 영상은 GPU 준비로 약 4초.
 - 영상 모델과 합칠 때 유형 순위는 M2 확률 그대로입니다 (C3 결합 가중치 0, 아래 C3 절).
+- **시점은 M2 시점 헤드로 정합니다 (12/6).** M1 비교에서 M2 헤드가 개발 97.1~98.0%, 테스트 98.3%로 M3 시점 모델(95.6%)보다 정확했습니다. `--m2-json`에 `m2_videomae/infer.py` 출력을 그대로 주거나, 파이썬에서 `viewpoint_probs=m2["head_probs"]["pov"]`를 넘깁니다. 안 주면 M3 시점 모델을 씁니다. 출력의 `viewpoint_source`에 어느 쪽을 썼는지 남습니다.
 
 ## 테스트 세트 실행 (설정 고정, 11/26)
 
@@ -167,7 +168,7 @@ res["timing"]      # 단계별 처리 시간
 ```
 python situation/detect.py --split test --allow-test --weights situation/runs/F1/weights/best.pt --fold-of-model F1
 python situation/flow.py --det situation/det/test_F1.jsonl
-python situation/predict_split.py --split test --allow-test
+python situation/predict_split.py --split test --allow-test --m2-npz <m2_ep20_test_seed2.npz>   (시점은 M2 시점 헤드)
 python situation/export_preds.py --split test --allow-test
 python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.csv --split test                (자동 정답)
 python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.csv --split test --gold human   (사람 정답 100개)
@@ -178,6 +179,7 @@ python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.cs
 | YOLO `runs/F1/weights/best.pt` | 596368031fe8 (입력 1280, 확신도 0.1, 초당 5프레임, ByteTrack 기본 설정) |
 | 박스 점수 하한 / 트랙 잇기 | 0.25 / 1초, IoU 0.3 |
 | 출력용 충돌 시각 | 클립 중앙 ±0.75초 안 광류 속도 급변 (12/1) |
+| 1인칭/3인칭 | M2 시점 헤드 (최종 M2 모델 `m2_ep20` 시드 2의 NPZ, 12/6). 개발 세트 시점 정확도 M3 모델 95.6% → M2 헤드 97.6%, 신호·진입 순서 점수는 같음 |
 | 상대 차 고르기 `models/picker.txt` | db23e830f2e7 |
 | 시점 `models/viewpoint.txt` | d1c378e43678 (온도 1.20) |
 | 촬영 차량 `models/ego.txt` | 83948f746b7f (온도 1.05) |

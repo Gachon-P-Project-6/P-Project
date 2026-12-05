@@ -8,16 +8,19 @@ M3 상황 추출 - 영상 1개 추론 (infer.py, 데모·서비스용)
          → 시점(models/viewpoint) → 속성 4개(models/attr_*) → 촬영 차량 A/B(models/ego)
 
 영상 모델(M2)의 유형 확률을 함께 주면 설명용 JSON(상위 3개 유형, 내 과실, 상황 문장)도 만든다.
+M2의 시점 헤드 확률을 주면 1인칭/3인칭은 그 값으로 정한다 (12/6, M2 시점 헤드가 더 정확: 테스트 98.3%, M3 개발 95.6%).
 M2 + M3 결합 가중치는 개발 세트에서 0으로 정했으므로(README C3 절) 유형 순위는 M2 확률 그대로다.
 
 사용법 (P-Project 폴더에서):
     python situation/infer.py --video 사고영상.mp4
+    python situation/infer.py --video 사고영상.mp4 --m2-json m2_result.json --out result.json   (권장)
+        m2_result.json: m2_videomae/infer.py의 출력 그대로 (type_probs와 head_probs.pov를 씀)
     python situation/infer.py --video 사고영상.mp4 --type-probs m2_probs.json --out result.json
         m2_probs.json: {"22": 0.71, "21": 0.15, ...} 또는 {"type_22": 0.71, ...}
 파이썬에서:
     from infer import SituationModel
     m = SituationModel()                       # 모델은 한 번만 불러온다
-    res = m.run("사고영상.mp4", type_probs=None)
+    res = m.run("사고영상.mp4", type_probs=m2["type_probs"], viewpoint_probs=m2["head_probs"]["pov"])   # M2 없이도 됨
     res["situation"], res["explain"], res["timing"]
 """
 import argparse, json, os, sys, time
@@ -70,7 +73,8 @@ class SituationModel:
             p = np.stack([1 - p, p], 1)
         return soften(p, meta.get("temperature", 1.0))[0]
 
-    def run(self, video_path, type_probs=None, name=None):
+    def run(self, video_path, type_probs=None, name=None, viewpoint_probs=None):
+        """viewpoint_probs: M2 시점 헤드 확률 {"1": p, "3": p}. 주면 시점은 이 값으로 정한다"""
         t = {"start": time.time()}
         name = name or os.path.splitext(os.path.basename(video_path))[0]
         with C.VideoFile(video_path) as v:
@@ -81,7 +85,7 @@ class SituationModel:
         if not body["frames"]:
             raise ValueError("영상에서 프레임을 읽지 못했습니다.")
         det = {"video_name": name, **body}
-        situation = self.from_det(det, flow)
+        situation = self.from_det(det, flow, viewpoint_probs)
         situation.pop("_p_A", None)
         t["features"] = time.time()
         explain = self.explain(situation, type_probs) if type_probs else None
@@ -90,8 +94,9 @@ class SituationModel:
                   "features_models_s": round(t["features"] - t["flow"], 2), "total_s": round(t["end"] - t["start"], 2)}
         return {"situation": situation, "explain": explain, "det": det, "timing": timing}
 
-    def from_det(self, det, flow):
-        """탐지 결과(det.jsonl 한 줄) + 광류 행 → 상황 JSON (predict_split.py가 테스트 세트에 씀)"""
+    def from_det(self, det, flow, viewpoint_probs=None):
+        """탐지 결과(det.jsonl 한 줄) + 광류 행 → 상황 JSON (predict_split.py가 테스트 세트에 씀).
+        viewpoint_probs(M2 시점 헤드 {"1": p, "3": p})를 주면 시점은 그 값으로, 없으면 M3 시점 모델로 정한다"""
         name = det["video_name"]
         d = F.prepare(det, {"flow": flow})
         cp = F.pick_counterpart(d, self.picker)
@@ -99,9 +104,15 @@ class SituationModel:
         row = {k: str(F.csv_value(x)) for k, x in raw.items()}      # features.csv와 같은 값 (소수 넷째 자리)
 
         # 시점: classes ["1", "3"]
-        vp_meta = self.viewpoint[1]
-        pv = self._probs(self.viewpoint, row)
-        vp = vp_meta.get("classes", ["1", "3"])[int(np.argmax(pv))]
+        if viewpoint_probs is not None:
+            p1 = float(viewpoint_probs.get("1", viewpoint_probs.get(1, 0.0)))
+            p3 = float(viewpoint_probs.get("3", viewpoint_probs.get(3, 0.0)))
+            pv, vp_src = np.array([p1, p3]) / max(p1 + p3, 1e-9), "M2"
+            vp = "1" if pv[0] >= pv[1] else "3"
+        else:
+            vp_meta = self.viewpoint[1]
+            pv, vp_src = self._probs(self.viewpoint, row), "M3"
+            vp = vp_meta.get("classes", ["1", "3"])[int(np.argmax(pv))]
         first = vp == "1"
 
         attributes = {}
@@ -118,7 +129,7 @@ class SituationModel:
         pe = self._probs(self.ego, row)                              # classes ["A", "B"]
         p_A = float(pe[0])
         situation = {
-            "video_name": name, "viewpoint": int(vp), "viewpoint_prob_first": round(float(pv[0]), 3),
+            "video_name": name, "viewpoint": int(vp), "viewpoint_prob_first": round(float(pv[0]), 3), "viewpoint_source": vp_src,
             "collision": {"frame": int(raw["coll_report_frame"]), "time_s": float(raw["coll_report_t"]),
                           "confidence": round(min(1.0, float(raw["coll_score"]) / 1.5), 3)},
             "counterpart": ({"track_id": int(cp), "track_ids": [int(x) for x in raw["cp_track_ids"].split("|")],
@@ -161,6 +172,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--video", required=True)
     ap.add_argument("--type-probs", default="", help="M2 유형 확률 JSON 파일 (선택)")
+    ap.add_argument("--m2-json", default="", help="m2_videomae/infer.py 출력 JSON (type_probs와 시점 헤드를 함께 씀, 선택)")
     ap.add_argument("--out", default="", help="결과 JSON 경로 (없으면 화면에 출력)")
     ap.add_argument("--with-det", action="store_true", help="탐지 결과(프레임별 박스)도 함께 저장 (화면 표시용)")
     args = ap.parse_args()
@@ -170,7 +182,12 @@ def main():
     m = SituationModel()
     load_s = time.time() - t0
     tp = json.load(open(args.type_probs, encoding="utf-8")) if args.type_probs else None
-    res = m.run(args.video, type_probs=tp)
+    vpp = None
+    if args.m2_json:
+        m2 = json.load(open(args.m2_json, encoding="utf-8"))
+        tp = m2.get("type_probs", tp)
+        vpp = (m2.get("head_probs") or {}).get("pov")
+    res = m.run(args.video, type_probs=tp, viewpoint_probs=vpp)
     res["timing"]["model_load_s"] = round(load_s, 2)
     if not args.with_det:
         res.pop("det")

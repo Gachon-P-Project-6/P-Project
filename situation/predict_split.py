@@ -7,7 +7,7 @@ M3 상황 추출 - 저장된 모델로 한 세트 예측 (predict_split.py, 테�
 순서 (P-Project 폴더에서, 설정을 고정한 뒤):
     python situation/detect.py --split test --allow-test --weights situation/runs/F1/weights/best.pt --fold-of-model F1
     python situation/flow.py --det situation/det/test_F1.jsonl
-    python situation/predict_split.py --split test --allow-test
+    python situation/predict_split.py --split test --allow-test --m2-npz <M2 m2_ep20_test_seed2.npz>   (시점은 M2 시점 헤드)
     python situation/export_preds.py --split test --allow-test
     python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.csv --split test             (자동 정답)
     python data_eval/evaluate_situation.py --pred situation/out/situation_m3_test.csv --split test --gold human (사람 정답)
@@ -15,6 +15,8 @@ M3 상황 추출 - 저장된 모델로 한 세트 예측 (predict_split.py, 테�
     situation/out/situation_<split>.jsonl, ego_<split>.csv (video_name, p_A)
 """
 import argparse, csv, json, os, sys, time
+
+import numpy as np
 
 import common as C
 
@@ -28,6 +30,7 @@ def main():
     ap.add_argument("--flow", default=os.path.join(C.HERE, "flow.jsonl"))
     ap.add_argument("--out", default=os.path.join(C.HERE, "out"))
     ap.add_argument("--suffix", default="", help="출력 이름 뒤에 붙일 말 (개발 세트 확인용, 예: _check)")
+    ap.add_argument("--m2-npz", default="", help="M2 예측 NPZ (video_names, pov_probs). 주면 시점은 M2 시점 헤드로 정한다")
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     C.guard_split(args.split, args.allow_test)
@@ -42,6 +45,12 @@ def main():
             r = json.loads(line)
             flows[r["video_name"]] = r["flow"]
     m = SituationModel()
+    m2_pov = {}
+    if args.m2_npz:
+        z = np.load(args.m2_npz, allow_pickle=False)
+        cls = [str(c) for c in z["pov_classes"]]
+        m2_pov = {str(v): dict(zip(cls, map(float, p))) for v, p in zip(z["video_names"], z["pov_probs"])}
+        print(f"M2 시점 헤드 {len(m2_pov)}개 영상 ({os.path.basename(args.m2_npz)})")
     os.makedirs(args.out, exist_ok=True)
     sit_path = os.path.join(args.out, f"situation_{args.split}{args.suffix}.jsonl")
     ego_path = os.path.join(args.out, f"ego_{args.split}{args.suffix}.csv")
@@ -62,7 +71,9 @@ def main():
                 continue
             if name not in flows:
                 miss += 1
-            s = m.from_det(det, flows.get(name, []))
+            if m2_pov and name not in m2_pov:
+                raise SystemExit(f"M2 NPZ에 {name}이 없습니다.")
+            s = m.from_det(det, flows.get(name, []), m2_pov.get(name))
             we.writerow([name, round(s.pop("_p_A"), 4)])
             fs.write(json.dumps(s, ensure_ascii=False) + "\n")
             n += 1
