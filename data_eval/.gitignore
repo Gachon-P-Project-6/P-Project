@@ -14,6 +14,9 @@ manual_review/human_labels.csv
 manual_review/collision_labels.csv
 manual_review/collision_report.md
 manual_review/collision_videos/
+manual_review/collision_videos_test/
+manual_review/collision_labels_test.csv
+manual_review/collision_report_test.md
 
 # 산출물 (팀 규칙: 코드만 올림)
 predictions/
