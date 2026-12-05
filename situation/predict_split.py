@@ -50,10 +50,15 @@ def main():
         z = np.load(args.m2_npz, allow_pickle=False)
         cls = [str(c) for c in z["pov_classes"]]
         m2_pov = {str(v): dict(zip(cls, map(float, p))) for v, p in zip(z["video_names"], z["pov_probs"])}
+        tcls = [str(c) for c in z["type_classes"]]
+        m2_type = {str(v): dict(zip(tcls, map(float, p))) for v, p in zip(z["video_names"], z["type_probs"])}
         print(f"M2 시점 헤드 {len(m2_pov)}개 영상 ({os.path.basename(args.m2_npz)})")
     os.makedirs(args.out, exist_ok=True)
     sit_path = os.path.join(args.out, f"situation_{args.split}{args.suffix}.jsonl")
     ego_path = os.path.join(args.out, f"ego_{args.split}{args.suffix}.csv")
+    tag = os.path.splitext(os.path.basename(args.m2_npz))[0] if args.m2_npz else ""
+    exp_path = os.path.join(args.out, f"explain_{tag}_{args.split}{args.suffix}.jsonl") if tag else None
+    fx = open(exp_path, "w", encoding="utf-8") if exp_path else None
     n = miss = 0
     t0 = time.time()
     def dets():
@@ -76,9 +81,13 @@ def main():
             s = m.from_det(det, flows.get(name, []), m2_pov.get(name))
             we.writerow([name, round(s.pop("_p_A"), 4)])
             fs.write(json.dumps(s, ensure_ascii=False) + "\n")
+            if fx:   # 설명용 (M2 유형 확률 + 상황, infer.py와 같은 형식)
+                fx.write(json.dumps(m.explain(s, m2_type[name]), ensure_ascii=False) + "\n")
             n += 1
+    if fx:
+        fx.close()
     print(f"{args.split} 영상 {n}개 ({time.time() - t0:.0f}초), 광류 없는 영상 {miss}개")
-    print(f"저장: {sit_path}\n      {ego_path}")
+    print(f"저장: {sit_path}\n      {ego_path}" + (f"\n      {exp_path}" if exp_path else ""))
 
 
 if __name__ == "__main__":
