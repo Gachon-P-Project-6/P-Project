@@ -42,12 +42,12 @@ kbd{font:12px ui-monospace,Consolas,monospace;border:1px solid var(--line);borde
   <h1>충돌 시점 표시</h1>
   <label class="sub">영상 불러오기 <input id="files" type="file" accept="video/mp4" multiple></label>
   <span id="progress" class="sub"></span>
-  <button id="download" class="primary" disabled>collision_labels.csv 내려받기</button>
+  <button id="download" class="primary" disabled>표시 결과 CSV 내려받기</button>
 </header>
 
 <div class="wrap">
   <div class="panel">
-    <p class="guide" id="empty">collision_videos 폴더의 영상 60개를 한꺼번에 선택해서 불러오세요. 영상은 이 컴퓨터 밖으로 나가지 않습니다.</p>
+    <p class="guide" id="empty">collision_videos(또는 collision_videos_test) 폴더의 영상 60개를 한꺼번에 선택해서 불러오세요. 영상은 이 컴퓨터 밖으로 나가지 않습니다.</p>
     <video id="v" preload="auto" style="display:none"></video>
     <div id="ui" style="display:none">
       <div class="time" id="t">0.00초</div>
@@ -96,7 +96,7 @@ try { labels = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { labe
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(labels)); } catch (e) {} };
 
 const parse = name => {
-  const m = name.match(/^c(\d+)_(.+)\.mp4$/i);
+  const m = name.match(/^[ct](\d+)_(.+)\.mp4$/i);
   return m ? { no: +m[1], video: m[2] } : { no: 0, video: name.replace(/\.mp4$/i, "") };
 };
 
@@ -186,7 +186,7 @@ $("download").onclick = () => {
     rows.map(L => [L.no, L.file, L.video_name, L.collision_s ?? "", L.collision_frame ?? "", L.certainty, L.memo].map(esc).join(",")).join("\n") + "\n";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-  a.download = "collision_labels.csv"; a.click();
+  a.download = /^t\d+_/i.test(rows[0]?.file || "") ? "collision_labels_test.csv" : "collision_labels.csv"; a.click();
 };
 </script>
 </body>

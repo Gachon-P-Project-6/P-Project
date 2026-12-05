@@ -464,6 +464,14 @@ python manual_review/evaluate_collision.py --pred <M3 situation_dev.jsonl 또는
 ```
 → `manual_review/collision_report.md`
 
+**테스트 세트 (최종 확인용).** 개발 세트 60건은 M3가 설정을 고르는 데 썼으므로, 최종 숫자는 테스트 세트 1인칭 60건(같은 방식, `t01_…` 파일)으로 따로 잰다. 이 정답은 M3에 공유하지 않고 M3 테스트 결과가 나온 뒤 한 번만 채점한다.
+```
+python manual_review/make_collision_set.py --set test        → collision_list_test.csv (T자형 17, 신호등있음 22, 신호등없음 17, 회전 4)
+python manual_review/export_review_videos.py --data "<원천데이터 폴더>\095.교통사고 영상 데이터\01.데이터" --list manual_review/collision_list_test.csv --out manual_review/collision_videos_test
+python manual_review/evaluate_collision.py --pred <situation_test.jsonl> --labels manual_review/collision_labels_test.csv   → collision_report_test.md
+```
+원본 mp4가 브라우저에서 재생되지 않으면(MPEG-4 Part 2) H.264로 바꾼다: `ffmpeg -i 입력.mp4 -c:v libx264 -crf 21 -g 15 -an 출력.mp4` (프레임 수·15fps 유지)
+
 ---
 
 # 야간 영상 표시 (brightness.py)
@@ -587,12 +595,12 @@ write_predictions("predictions/proposed_dev_seed1.csv", dev.video_names, type_pr
 
 팀 규칙: **코드만 올리고 산출물은 올리지 않는다.** AI Hub 데이터와 거기서 나온 파일도 재배포하면 안 되므로 올리지 않는다.
 
-| 올림 (52개, 약 0.8MB) | 안 올림 (`.gitignore`) |
+| 올림 (53개, 약 0.9MB) | 안 올림 (`.gitignore`) |
 |---|---|
 | 코드 `.py`, `run_b3.bat`, `b3_official/` | 영상·zip, `frames/` (약 2GB, 팀 공유 드라이브) |
 | `README.md`, `PREDICTION_FORMAT.md`, `requirements*.txt` | `labels.csv`, `situation_labels.csv` (AI Hub 라벨에서 나옴) |
 | 공통 설정: `label_space.json`, `type_table.csv`, `confusable_groups.csv`, `situation_types.csv`, `splits/v1/*`, `splits/v2/*` | `runs/`, `predictions/`, `results/`, `figures/`, `*.pt` (산출물) |
-| `manual_review/review_list.csv`, `collision_list.csv`, `collision_tool.html`과 `.py` 5개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
+| `manual_review/review_list.csv`, `collision_list.csv`, `collision_list_test.csv`, `collision_tool.html`과 `.py` 5개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
 
 - 공통 설정 파일은 작고(영상 ID·번호표만 담음) 팀 전원이 같은 번호와 같은 분할을 써야 하므로 함께 올린다. 팀에서 다르게 정하면 이 파일들은 공유 드라이브로 옮긴다.
 - 설치: `pip install -r requirements.txt` (학습할 때는 `-r requirements-train.txt`와 PyTorch를 추가로 설치)
