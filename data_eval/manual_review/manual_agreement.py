@@ -43,16 +43,25 @@ def rule_compare(r1, key):
         st = {int(r["type"]): r for r in csv.DictReader(f)}
     with open(os.path.join(root, "labels.csv"), encoding="utf-8-sig") as f:
         lab = {r["video_name"]: r for r in csv.DictReader(f)}
+    ego = {}
+    ep = os.path.join(root, "ego_sides.csv")
+    if os.path.exists(ep):
+        with open(ep, encoding="utf-8-sig") as f:
+            ego = {r["video_name"]: r["ego"] for r in csv.DictReader(f)}
     out = ["## '내 차' 규칙별 자동 정답 일치율", "",
            "| 규칙 | 내 차 신호 | 진입 순서 |", "|---|---|---|"]
-    for name, rule in (("설명서: 항상 B", lambda ra: "B"), ("과실 적은 쪽 (rate_A<50 → A)", lambda ra: "A" if ra < 50 else "B")):
+    low = lambda v: "A" if float(lab[v]["rate_A"] or 50) < 50 else "B"
+    rules = [("설명서: 항상 B", lambda v: "B"), ("과실 적은 쪽 (rate_A<50 → A)", low)]
+    if ego:
+        rules.append(("프레임 라벨 (정할 수 없으면 과실 적은 쪽)", lambda v: ego.get(v) or low(v)))
+    for name, rule in rules:
         sig = [0, 0]
         ent = [0, 0]
         for n, k in key.items():
             if n not in r1:
                 continue
             t = st[int(k["type"])]
-            me = rule(float(lab[k["video_name"]]["rate_A"] or 50))
+            me = rule(k["video_name"])
             v = t[f"{me}_signal_entry"]
             if v and r1[n]["sig"] not in ("", "not_visible", "no_light"):
                 sig[1] += 1

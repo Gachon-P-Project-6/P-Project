@@ -31,6 +31,7 @@ AI Hub 교통사고 영상(차대차 교차로 4종, 5,324건)의 **라벨 정�
 | | `dataset.py`의 `write_predictions()` | 모델 확률을 예측 CSV 형식으로 저장 |
 | M3 (상황 판단·RAG) | `ClipDataset(..., with_situation=True)` | 신호 색(`my_signal`)·진입 순서(`first_entry`) 정답 포함 |
 | | `evaluate_situation.py` | 신호·진입 순서 정확도. 기준값("항상 내가 먼저" 등)과 같이 보고합니다 |
+| M1 | `calibrate.py` | 확신도 보정(온도 보정). 개발 세트로 온도 T를 정하고(5겹 교차검증으로 성적 계산), 테스트에는 같은 T를 적용. 1위 답은 그대로, ECE만 줄어듦. M2 개발 세트: ECE 15.5% → 10.7% |
 | 전원 | `run_all_eval.py` | **한 번에 채점.** `predictions/`의 파일을 형식 검사 → 채점 → 종합표 → 통계 검정까지. 올리기 전에 `--check-only`로 형식만 확인 가능 |
 | | `evaluate.py` | 예측 CSV 하나를 채점합니다. Top-1/3, 과실 MAE, 야간·희소 유형 등 부분집합 결과 |
 | | `stats.py` | 여러 시드 평균, 신뢰구간, 방법 간 유의성 검정 (McNemar, Holm 보정) |
@@ -121,7 +122,7 @@ python build_labels.py --data "<라벨데이터 폴더>\095.교통사고 영상 
 ## labels.csv 주요 열
 
 - `split_source`: `train`(AI Hub 학습 세트) / `test`(AI Hub 검증 세트 = 본 과제 테스트). 개발 세트 분리는 다음 단계에서 한다.
-- `rate_A`: 사고객체 A의 과실비율. 1인칭 영상의 촬영 차량은 설명서상 B지만, 수작업 검토 결과 실제로는 **과실이 적은 쪽**인 경우가 많다(아래 '신호·진입 순서 정답' 참고). '내 과실'을 화면에 보여 줄 때 주의.
+- `rate_A`: 사고객체 A의 과실비율. 1인칭 영상의 촬영 차량은 설명서상 B지만 실제로는 **A인 영상이 절반이 넘는다**(프레임 라벨 기준 A 2,411 / B 1,874 / 판정 불가 238). 영상마다 어느 쪽인지는 `ego_sides.csv` 참고. '내 과실'을 화면에 보여 줄 때 주의.
 - `table_rate_A`: 유형표의 기본과실 A.
 - `schema`: 원래 JSON 형식 (`rate_single`, `rateAB`, `rateAB+accident_type`).
 - `flags`: `rate_mismatch`(과실비율이 유형표와 다름, 24건), `cctv`(CCTV 영상, 36건).
@@ -371,7 +372,8 @@ python evaluate_situation.py --split dev --pred predictions/situation_m3_dev.csv
 - `type_table.csv`에 **`a_progress_full`, `b_progress_full` 열을 추가**했다. PDF에서 여러 줄로 나뉜 칸을 합친 A·B 진행 설명 전체다 (예: 69번 `[녹색 좌회전 신호]좌회전, [적색신호] 충돌`). 기존 `*_text` 열은 잘린 칸이 있으니 이 열을 쓴다. 데이터에 있는 98개 유형은 원문과 대조해 확인했다.
 - 설명의 `[녹색신호]`, `[적색신호]`, `[황색신호]`, `[녹색 좌회전 신호]`, `[무신호]`를 신호 정답으로, `(선진입)`, `(후진입)`을 진입 순서 정답으로 쓴다.
 - 신호는 진입할 때(`*_entry`)와 충돌할 때(`*_collision`)를 나눈다. 예: `[녹색신호], 직진, [적색신호] 충돌` → entry=green, collision=red.
-- 1인칭 영상의 '내 차'는 **과실이 적은 쪽**(rate_A < 50이면 A, 아니면 B)으로 본다 (`me_side` 열). 데이터 설명서는 '1인칭은 본인을 B로 간주'라고 하지만, 영상 160개를 사람이 확인해 보니 설명서 규칙은 사람과 신호 60%, 진입 순서 64%만 맞았고 과실 적은 쪽 규칙은 81%, 82% 맞았다. 이전 규칙은 `python situation_labels.py --me-rule spec`.
+- 1인칭 영상의 '내 차'는 **프레임 라벨에서 화면에 박스가 없는 쪽**으로 본다 (`me_side` 열). M3(`situation/party.py`)와 같은 규칙이다. 먼저 `python ego_side.py --data <01.데이터 폴더>`로 `ego_sides.csv`를 만든다. 프레임 라벨로 정할 수 없는 영상(1인칭의 약 5%)만 과실이 적은 쪽으로 채운다.
+- 데이터 설명서는 '1인칭은 본인을 B로 간주'라고 하지만, 영상 160개를 사람이 확인한 결과와 비교한 일치율(신호 / 진입 순서)은 이렇다: 설명서 규칙 60% / 64%, 과실 적은 쪽 81% / 82%, **프레임 라벨 84% / 97%**. 다른 규칙은 `--me-rule low_fault`, `--me-rule spec`.
 
 ## 결과
 
@@ -389,10 +391,10 @@ python evaluate_situation.py --split dev --pred predictions/situation_m3_dev.csv
 
 | 과제 | 계획서 목표 | 사람 정답 테스트 (건수, 최빈값 기준) | 자동 정답 테스트 (건수, 최빈값 기준) |
 |---|---|---|---|
-| 내 차 신호 색 | 80% 이상 | 88건, 31.8% ('green') | 168건, 67.9% ('green') |
-| 진입 순서 | 70% 이상 | 75건, 60.0% ('me') | 54건, **98.1%** ('me') |
+| 내 차 신호 색 | 80% 이상 | 88건, 31.8% ('green') | 159건, 67.9% ('green') |
+| 진입 순서 | 70% 이상 | 75건, 60.0% ('me') | 54건, 79.6% ('me') |
 
-- 자동 정답은 '과실 적은 쪽 = 내 차' 규칙 때문에 진입 순서가 거의 다 '내가 먼저'가 된다(과실 적은 차가 대개 먼저 진입). 그래서 자동 정답으로는 진입 순서 성능을 판단할 수 없다 → 사람 정답으로 채점.
+- 자동 정답은 건수가 많고, 사람 정답은 사람이 영상을 직접 본 값이다. 두 결과를 함께 보고한다. 진입 순서는 자동 정답에서도 '내가 먼저'가 80%라 최빈값 기준과 비교해 보고한다.
 - 사람 정답은 신호등 없는 교차로('신호등 없음' → `no_signal`)와 자동 정답이 없는 유형도 포함한다.
 - 채점: `python evaluate_situation.py --pred <예측> --split test --gold human` (사람 정답), `--gold auto` (자동 정답).
 
@@ -400,7 +402,7 @@ python evaluate_situation.py --split dev --pred predictions/situation_m3_dev.csv
 
 - 영상 160개(개발 60, 테스트 100)를 사람이 보고 내 차 신호와 진입 순서를 표시했다(`평가자1.xlsx`). 평가자는 1명으로 진행하고, 필요하면 평가자 2를 추가한다(`manual_agreement.py`가 자동으로 kappa까지 계산).
 - 판단 불가·안 보임: 신호 20건(12.5%), 진입 순서 39건(24.4%).
-- 자동 정답과의 일치율(설명서 규칙, answer_key.csv): 신호 55.4%, 진입 순서 63.6% → '내 차' 규칙을 과실 적은 쪽으로 바꾸면 신호 80.9%, 진입 순서 81.8%.
+- 자동 정답과의 일치율(설명서 규칙, answer_key.csv): 신호 55.4%, 진입 순서 63.6% → '내 차' 규칙을 과실 적은 쪽으로 바꾸면 신호 80.9%, 진입 순서 81.8%, 프레임 라벨 규칙(M3와 같음)으로 바꾸면 신호 83.8%, 진입 순서 97.0%. 지금은 프레임 라벨 규칙을 쓴다.
 - 결과 파일: `manual_review/agreement_report.md`, `disagreements.csv`, `human_labels.csv` (GitHub에 올리지 않음).
 
 ---
@@ -439,6 +441,36 @@ python manual_review/export_review_videos.py --data "<원천데이터 폴더>\09
 python manual_review/manual_agreement.py
 ```
 → `agreement_report.md`(보고서용 표), `disagreements.csv`(다시 보고 합의할 영상)
+
+## 충돌 시점 정답 (M3 요청)
+
+AI Hub 라벨에는 충돌 프레임이 없어 M3의 충돌 시점 추정을 채점할 수 없다. 개발 세트(v2) 1인칭 영상 60개에 사람이 충돌 시각을 표시한다. 평가자 1명.
+
+| 파일 | 내용 |
+|---|---|
+| `make_collision_set.py` | 개발 세트 1인칭 388개에서 교차로 종류 비율대로 60개 고르기 (seed 11) → `collision_list.csv` |
+| `collision_list.csv` | 번호 ↔ 영상 이름 (T자형 15, 사거리 신호등없음 16, 사거리 신호등있음 25, 회전 4) |
+| `collision_tool.html` | 브라우저(크롬·엣지)에서 여는 표시 도구. 0.01초·프레임 단위로 넘겨 보며 Enter로 표시, 자동 저장, CSV 내려받기 |
+| `evaluate_collision.py` | 사람 표시 vs M3 추정 vs 기준선(클립 중앙): ±0.5초·±1초 안 비율, 평균·중앙값 오차, 짝 부트스트랩 |
+
+표시 기준: 두 차가 처음 닿는 프레임. 가려지면 차체가 흔들리기 시작하는 프레임. 안 보이면 '충돌 안 보임'(채점에서 뺌). 확신 정도는 확실/애매로 남겨 '확실'만 따로도 채점한다.
+
+```
+python manual_review/export_review_videos.py --data "<원천데이터 폴더>\095.교통사고 영상 데이터\01.데이터" --list manual_review/collision_list.csv --out manual_review/collision_videos
+```
+→ `collision_tool.html`을 열고 `collision_videos/` 영상 60개를 한꺼번에 불러와 표시 → 내려받은 `collision_labels.csv`를 `manual_review/`에 둠 →
+```
+python manual_review/evaluate_collision.py --pred <M3 situation_dev.jsonl 또는 video_name,collision_s CSV>
+```
+→ `manual_review/collision_report.md`
+
+**테스트 세트 (최종 확인용).** 개발 세트 60건은 M3가 설정을 고르는 데 썼으므로, 최종 숫자는 테스트 세트 1인칭 60건(같은 방식, `t01_…` 파일)으로 따로 잰다. 이 정답은 M3에 공유하지 않고 M3 테스트 결과가 나온 뒤 한 번만 채점한다.
+```
+python manual_review/make_collision_set.py --set test        → collision_list_test.csv (T자형 17, 신호등있음 22, 신호등없음 17, 회전 4)
+python manual_review/export_review_videos.py --data "<원천데이터 폴더>\095.교통사고 영상 데이터\01.데이터" --list manual_review/collision_list_test.csv --out manual_review/collision_videos_test
+python manual_review/evaluate_collision.py --pred <situation_test.jsonl> --labels manual_review/collision_labels_test.csv   → collision_report_test.md
+```
+원본 mp4가 브라우저에서 재생되지 않으면(MPEG-4 Part 2) H.264로 바꾼다: `ffmpeg -i 입력.mp4 -c:v libx264 -crf 21 -g 15 -an 출력.mp4` (프레임 수·15fps 유지)
 
 ---
 
@@ -563,12 +595,12 @@ write_predictions("predictions/proposed_dev_seed1.csv", dev.video_names, type_pr
 
 팀 규칙: **코드만 올리고 산출물은 올리지 않는다.** AI Hub 데이터와 거기서 나온 파일도 재배포하면 안 되므로 올리지 않는다.
 
-| 올림 (38개, 약 0.5MB) | 안 올림 (`.gitignore`) |
+| 올림 (53개, 약 0.9MB) | 안 올림 (`.gitignore`) |
 |---|---|
 | 코드 `.py`, `run_b3.bat`, `b3_official/` | 영상·zip, `frames/` (약 2GB, 팀 공유 드라이브) |
 | `README.md`, `PREDICTION_FORMAT.md`, `requirements*.txt` | `labels.csv`, `situation_labels.csv` (AI Hub 라벨에서 나옴) |
 | 공통 설정: `label_space.json`, `type_table.csv`, `confusable_groups.csv`, `situation_types.csv`, `splits/v1/*`, `splits/v2/*` | `runs/`, `predictions/`, `results/`, `figures/`, `*.pt` (산출물) |
-| `manual_review/review_list.csv`와 `.py` 3개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
+| `manual_review/review_list.csv`, `collision_list.csv`, `collision_list_test.csv`, `collision_tool.html`과 `.py` 5개 | 수작업 정답·평가자 엑셀·영상 (평가자에게 정답이 보이면 안 됨) |
 
 - 공통 설정 파일은 작고(영상 ID·번호표만 담음) 팀 전원이 같은 번호와 같은 분할을 써야 하므로 함께 올린다. 팀에서 다르게 정하면 이 파일들은 공유 드라이브로 옮긴다.
 - 설치: `pip install -r requirements.txt` (학습할 때는 `-r requirements-train.txt`와 PyTorch를 추가로 설치)

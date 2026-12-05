@@ -115,8 +115,17 @@ def evaluate_predictions(pred_path, split, labels_path=None, splits_dir=None, ty
     eval_names = [r["video_name"] for r in read_csv(os.path.join(splits_dir, f"{split}.csv"))]
 
     train_rows = [labels[n] for n in train_names]
-    train_types = {int(r["type"]) for r in train_rows}
-    train_combos = {(int(r["place"]), int(r["feature"]), int(r["a_progress"]), int(r["b_progress"])) for r in train_rows}
+    # '존재하지 않는 출력'은 모델이 낼 수 있는 출력 목록(label_space.json, v1 학습 세트 기준 97유형·115조합)으로 판단한다.
+    # 분할 v2는 중복을 빼서 학습 세트의 유형·조합이 조금 줄었지만, 번호표와 출력 목록은 v1 기준으로 고정이다.
+    ls_path = os.path.join(HERE, "label_space.json")
+    if os.path.exists(ls_path):
+        with open(ls_path, encoding="utf-8") as f:
+            ls = json.load(f)
+        train_types = {int(t) for t in ls["types"]}
+        train_combos = {tuple(int(x) for x in c) for c in ls["combos"]}
+    else:
+        train_types = {int(r["type"]) for r in train_rows}
+        train_combos = {(int(r["place"]), int(r["feature"]), int(r["a_progress"]), int(r["b_progress"])) for r in train_rows}
     train_count = collections.Counter(int(r["type"]) for r in train_rows)
 
     confusable = set()

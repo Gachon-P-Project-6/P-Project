@@ -47,11 +47,15 @@ def main():
     gt = read_csv(args.gt)
     train = [r for r in gt if r["split"] == "train" and r["pov"] == "1"]
     if args.gold == "human":
+        # 수작업 검토 영상은 분할 v1 기준으로 뽑았으므로, 지금 분할(gt의 split 열)에서 이 세트에 있는 영상만 쓴다.
+        cur = {r["video_name"]: r["split"] for r in gt}
+        hum = read_csv(args.human)
         ev = [{"video_name": r["video_name"],
                "my_signal_entry": "" if r["my_signal"] == "unknown" else r["my_signal"],
                "first_entry_me": "" if r["first_entry"] == "unknown" else r["first_entry"]}
-              for r in read_csv(args.human) if r["split"] == args.split]
-        print("(정답: 사람 표시. '안 보임'·'판단 불가'로 표시한 영상은 뺌)")
+              for r in hum if cur.get(r["video_name"]) == args.split]
+        print(f"(정답: 사람 표시 {len(ev)}건 - 지금 분할의 {args.split}에 있는 영상만. "
+              f"'안 보임'·'판단 불가'로 표시한 항목은 뺌. '신호등 없음'은 예측이 no_signal이나 unknown이면 맞음)")
     else:
         ev = [r for r in gt if r["split"] == args.split and r["pov"] == "1"]
     preds = {r["video_name"]: r for r in read_csv(args.pred)} if args.pred else {}
@@ -70,8 +74,12 @@ def main():
         missing = [r["video_name"] for r in rows if r["video_name"] not in preds]
         if missing:
             sys.exit(f"예측에 영상 {len(missing)}개가 없습니다. 예: {missing[:3]}")
-        answered = [r for r in rows if preds[r["video_name"]][pcol] not in ("", "unknown")]
-        correct = sum(preds[r["video_name"]][pcol] == r[gcol] for r in answered)
+        def ok(r):
+            pv = preds[r["video_name"]][pcol] or "unknown"
+            # 신호등이 없는 교차로는 '신호 없음'이나 '보류'가 맞는 답이다
+            return pv == r[gcol] or (r[gcol] == "no_signal" and pv == "unknown")
+        answered = [r for r in rows if preds[r["video_name"]][pcol] not in ("", "unknown") or ok(r)]
+        correct = sum(ok(r) for r in answered)
         print(f"  예측 정확도 (전체 {len(rows)}건 기준, 보류=오답): {100 * correct / len(rows):.1f}%  (목표 {100 * target:.0f}%)")
         if answered:
             print(f"  답한 영상만 정확도: {100 * correct / len(answered):.1f}%  (답한 비율 {100 * len(answered) / len(rows):.1f}%)")
