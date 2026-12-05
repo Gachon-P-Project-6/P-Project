@@ -152,6 +152,35 @@ M1이 개발 세트 1인칭 60건에 충돌 시각을 표시했습니다 (`data_
 - 한계: ±0.5초 차이는 +7.1%p(95% 신뢰구간 −3.6~+17.9%p, p = 0.25)로 유의하지 않고, ±1초 기준으로는 기준선보다 낮습니다. 클립이 사고 시점을 가운데 두고 잘렸다는 전제를 씁니다 (AI Hub 클립, 데모도 사고 시점 앞뒤 5초를 자름).
 - 이 시각은 **출력용**입니다. 다른 특징의 기준점(`t_c`)은 처음 방식 그대로 두어서, 판별 모델 파일과 속성·시점 출력은 바뀌지 않았습니다 (`features.csv`의 `coll_report_t`, `coll_report_frame` 열, 특징에서는 제외).
 
+## 영상 → M2 → M3 통합 실행 (full_pipeline.py, 12/6)
+
+데모·통합용으로 영상 하나를 넣으면 영상 모델(M2)과 상황 추출(M3)을 차례로 돌려 최종 결과를 냅니다. 저장소에 `m2_videomae/`(feature/videomae 브랜치)와 M2 가중치(`m2_videomae/runs/m2_ep20_seed2/best.pt`, `config.json`)가 있어야 합니다.
+
+```
+python situation/full_pipeline.py --video 사고영상.mp4 --out result.json
+python situation/full_pipeline.py --video 긴영상.mp4 --accident-time 42.5 --out result.json   # 10초보다 길면 사고 시점 앞뒤 5초만
+```
+
+```python
+from full_pipeline import FullPipeline   # situation 폴더를 import 경로에
+pipe = FullPipeline()                    # 서버 시작 때 한 번 (M2 시드 2 + M3, 약 6초)
+res = pipe.run("사고영상.mp4", accident_time_s=None)
+```
+
+| 결과 필드 | 뜻 |
+|---|---|
+| `status` | `ok` / `low_confidence`(M2 1위 확률 0.3 미만) / `third_person`(3인칭이라 내 과실 없음). `note`에 화면 문구 |
+| `top3` | 유형, 확률(M2), A의 기본과실 |
+| `my_side`, `my_side_prob`, `my_fault`, `my_fault_range` | 촬영 차량(A/B)과 확률, 1위 유형 기준 내 과실, 상위 3개 유형의 내 과실 범위 |
+| `situation_text` | 확률 0.6 이상 상황의 한글 문장 (예: "내 차 녹색 신호") |
+| `collision_time_s`, `situation` | 충돌 시각, M3 상세 상황 (상대 차 트랙 ID 포함) |
+| `clip` | 잘라서 분석했는지, 분석 구간 |
+| `timing` | M2·M3·전체 처리 시간 |
+
+- 확신 낮음 기준 0.3: 개발 세트(M2 시드 2)에서 1위 확률 0.3 미만 영상은 정확도 14.6%, 0.3 이상만 답하면 64.8% (답하는 비율 90.9%).
+- 시험: 개발 영상 4개와 이어 붙인 30초 영상으로 확인. 처리 시간은 영상 1개당 약 1.5초(M2 0.3초, M3 1.2초), 첫 영상만 약 8초, 30초 영상은 잘라서 3.2초. 모델 불러오기 약 6초.
+- 추론의 YOLO는 항상 F1 모델입니다. 배치 결과는 교차 적합 때문에 일부 개발 영상(v1 학습 영상)을 F2 모델로 탐지했으므로, 그런 영상은 배치와 값이 조금 다를 수 있습니다 (버그 아님).
+
 ## 영상 1개 추론 (infer.py, 데모용, 11/26)
 
 배치 스크립트와 **같은 함수와 저장된 모델**로 영상 파일 하나에서 바로 상황 JSON을 만듭니다. 라벨은 쓰지 않습니다.
