@@ -1,0 +1,13 @@
+# AI Hub data and derived results (not for redistribution)
+sample/
+*.mp4
+*.avi
+*.mov
+*.jsonl
+
+# Python cache
+__pycache__/
+*.pyc
+
+# local check outputs
+check_*.json
