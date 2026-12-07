@@ -103,15 +103,10 @@ def load_questions(inputs_path, answers_path):
     ]
 
 
-dev_questions = load_questions(
-    inputs_path=rag_dir / "rag_cases_dev_inputs.json",
-    answers_path=rag_dir / "rag_cases_dev.jsonl",
-)
-print(f"개발 평가 사례 {len(dev_questions)}건")
+test_questions = json.loads((rag_dir / "test_questions.json").read_text(encoding="utf-8"))
+print(f"테스트 사례 {len(test_questions)}건")
 
 # %% llm생성
-import json
-
 llm = ChatOpenAI(model="gpt-4o", temperature=0)
 RAG_PROMPT = """영상 분석 관찰값과 검색된 과실비율 인정기준 청크를 대조해 사고 상황과 과실비율을 판단하세요.
 
@@ -121,24 +116,35 @@ RAG_PROMPT = """영상 분석 관찰값과 검색된 과실비율 인정기준 �
 [검색된 PDF 청크]
 {retrieved_context}
 
+[먼저 사고 장면을 재구성하세요]
+PDF를 읽기 전에 situation 배열에서 다음 네 질문에 각각 답하세요. attr와 value를 기준으로 읽고 text는 보조 설명으로 사용하세요.
+- 촬영차는 어떻게 움직였나? my_progress는 실제 진행 동작의 예측입니다. my_signal은 촬영차 신호이므로 green_left만으로 좌회전 동작을 채우지 마세요.
+- 상대차는 어디에서 접근했나? other_direction의 left/right/opposite는 촬영차 기준 접근 방향입니다. 상대차의 회전 동작이나 신호는 별도의 관찰이 필요합니다.
+- 누가 먼저 진입했나? my_entry의 first는 촬영차 선진입, later는 상대차 선진입, simultaneous는 거의 동시 진입입니다.
+- 촬영차 신호는 무엇인가? my_signal의 green/red/yellow는 각각 녹색/적색/황색, green_left는 좌회전 신호입니다.
+accident_situation에 관찰된 내용을 차량 주어가 분명한 문장으로 합치세요. 각 관찰의 원본 배열 위치를 json_evidence에 기록하세요.
+누락된 속성은 미확인입니다. 배열이 비면 accident_situation은 null이고 json_evidence는 빈 배열입니다. prob는 해당 속성의 확신도이며 다른 속성의 근거로 쓰지 마세요.
+
+[그다음 검색 결과와 대조하세요]
+관찰과 모순되는 세부 항목은 제외하세요. 남은 항목 중 촬영차의 동작·신호, 상대차의 접근 방향, 진입 순서를 가장 구체적으로 설명하는 항목을 우선하세요. 관찰되지 않은 조건은 미확인으로 두되, 장소나 신호 하나가 빠졌다는 이유만으로 전체 판단을 보류하지 마세요. video_name은 사례 식별자입니다.
+
 [판단 규칙]
-1. situation은 영상 모델의 예측이며 prob는 각 예측의 신뢰도입니다. 도표와 세부 항목을 적용하기 전에 각 필수 조건에 대응하는 situation의 attr, value를 차량별로 확인하고 사용한 값을 json_evidence에 기록하세요. other_direction은 상대 차량이 접근한 방향입니다. 맞은편에서 접근했다는 값만으로 상대 차량의 좌회전을 추정하지 마세요. PDF에만 나오는 조건은 reason에 '미확인'으로 명시하세요. 미확인 조건에 따라 도표의 적용 여부나 기본비율이 달라지면 status는 insufficient_evidence, fault_percent의 A와 B 및 label_rate_A는 null로 두세요. video_name은 사례 식별자입니다.
-2. place는 확인한 장소를 "사거리교차로(신호등있음)", "사거리교차로(신호등없음)", "T자형교차로", "회전교차로" 중 하나로 적으세요. 신호 색만으로 교차로 모양을 추정하지 마세요. my_side는 촬영 차량이 데이터셋의 A인지 B인지에 대한 예측입니다. 입력 my_side와 my_side_prob를 참고하고 관찰이나 역할 대응이 모호하면 null로 두세요.
-3. 도표 A/B와 데이터셋 A/B의 대응을 확인하고 reason에 적으세요. fault_percent는 선택한 세부 항목의 PDF 기본 과실비율을 데이터셋 A/B 순서로 옮긴 값입니다. 값은 0~100의 숫자로 쓰고 합계는 100이어야 합니다. 대응이나 기본비율이 불확실하면 A, B 모두 null로 두세요.
-4. label_rate_A에는 이 영상의 A 과실비율 예측을 적으세요. 조정을 적용하려면 관찰된 사실, 해당 PDF 수정요소와 조정값이 모두 있어야 합니다. 기본비율만 확인되면 label_rate_A는 null입니다. 알고 있는 기본비율과 최종비율이 같은 경우에도 그 판단 근거를 적으세요.
-5. chart는 PDF 도표 번호이고 chart_item은 적용한 세부 항목입니다. pdf_quote는 근거 청크에서 그대로 인용하고 pdf_page에는 그 청크 머리말의 PDF 페이지 번호를 적으세요. printed_page는 같은 청크에서 인쇄 쪽수가 확인될 때만 적으세요. json_evidence는 실제로 사용한 입력값을 {{"path": ["situation", 0, "value"], "value": "<실제 값>"}} 형식으로 기록하세요.
-6. 기본비율을 확정할 수 없으면 insufficient_evidence, 기본비율만 확인되면 base_only, 영상별 최종비율까지 뒷받침되면 resolved입니다. 검색 결과가 비었거나 여러 도표를 구분할 조건이 부족하면 판단을 보류하고 reason에 필요한 정보를 적으세요.
-7. 각 필드를 독립적으로 판단하세요. 비율을 보류해도 situation에 있는 관찰은 accident_situation에 "영상 모델은 …로 예측했다"라고 한국어로 요약하고 해당 입력 경로를 json_evidence에 남기세요. 도표의 적용이 불확실하다는 이유만으로 관찰값을 지우지 마세요.
-8. 비율을 보류할 때는 검색 청크 중 관찰과 양립하며 같은 청크에서 번호와 적용 조건을 직접 인용할 수 있는 도표를 찾아 candidate에 적으세요. pdf_quote에는 원문을 그대로 쓰고, missing_conditions에는 아직 확인할 조건을 한국어로 적으세요. 후보가 없으면 candidate는 null입니다. 후보의 비율을 확정 답변에 옮기지 마세요. reason 등 설명은 한국어로 쓰세요.
+1. 한 항목이 다른 항목보다 관찰과 잘 맞고 PDF 기본비율과 차량 역할을 읽을 수 있으면 그 항목을 가장 유력한 예측으로 선택하세요. reason에 선택을 가른 관찰과 남은 가정을 구분해 적으세요. 예를 들어 상대차의 접근 방향은 관찰로 쓸 수 있지만, 도표에만 적힌 상대차의 좌회전을 영상에서 확인했다고 쓰지 마세요.
+2. place는 사거리교차로(신호등있음), 사거리교차로(신호등없음), T자형교차로, 회전교차로 중 입력과 청크로 뒷받침되는 값을 쓰세요. 교차로 모양을 구분할 수 없으면 place만 null로 두고 다른 필드는 계속 판단하세요. my_side는 촬영차의 데이터셋 A/B 예측이므로 입력 my_side와 my_side_prob를 우선 참고하세요.
+3. 촬영차 동작이 도표의 어느 차량에 해당하는지 찾고, 입력 my_side를 이용해 기본비율을 데이터셋 A/B 순서로 옮기세요. reason에 역할 대응을 적으세요. fault_percent에는 PDF에서 읽은 숫자만 사용하고 합계는 100이어야 합니다.
+4. 기본비율로 예측할 수 있으면 status는 base_only, label_rate_A는 fault_percent.A를 기본값으로 한 영상별 추정치입니다. reason에 기본비율을 사용했다고 쓰세요. 관찰과 PDF 수정요소 및 조정값이 영상별 최종비율까지 뒷받침하면 resolved로 두고 해당 값을 label_rate_A에 적으세요.
+5. 검색 근거나 관련 관찰이 없거나, 비율 또는 차량 역할을 읽을 수 없거나, 관찰상 동등한 후보들이 서로 다른 A/B 비율을 제시해 선택할 수 없을 때는 insufficient_evidence로 두고 비율만 null로 두세요. 여러 후보가 같은 A/B 기본비율을 지지하면 base_only로 그 공통 비율을 제시하고 도표 식별의 한계는 reason에 적으세요.
+6. chart, chart_item, pdf_page, pdf_quote에는 판단에 사용한 도표 번호, 세부 항목, 청크 머리말의 PDF 쪽수, 원문 인용을 쓰세요. printed_page는 청크에서 확인할 수 있을 때만 적으세요. 특정 도표를 선택할 수 없어도 인용 가능한 후보가 있으면 candidate에 chart, pdf_page, pdf_quote, missing_conditions를 기록하세요.
+7. 비율을 보류해도 accident_situation과 json_evidence에는 입력 관찰을 남기세요. json_evidence의 형식은 {{"path": ["situation", 0, "value"], "value": "<실제 값>"}}입니다. 설명은 한국어로 작성하세요.
 
 [출력 형식]
-JSON 객체 하나만 출력하세요. place, fault_percent, label_rate_A, my_side는 채점용 예측값입니다. 확인하지 못한 값은 null, 관찰 근거가 없으면 빈 배열을 쓰세요.
+다음 키를 가진 JSON 객체 하나를 출력하세요. 각 필드를 독립적으로 채우고, 예측 근거가 없는 필드에만 null을 쓰세요. status는 위 규칙에 따라 하나를 선택하세요.
 {{
   "place": null,
   "fault_percent": {{"A": null, "B": null}},
   "label_rate_A": null,
   "my_side": null,
-  "status": "insufficient_evidence",
+  "status": "<base_only | resolved | insufficient_evidence>",
   "chart": null,
   "chart_item": null,
   "pdf_page": null,
@@ -180,10 +186,10 @@ def run_rag_on_splits(splits, name: str, num_questions: int = 5, *,
     print(f"[{name}] 인덱스 준비 완료 ({time.perf_counter() - index_start:.1f}초)", flush=True)
     retriever = vs.as_retriever(search_type="similarity", search_kwargs={"k": TOP_K})
     results = []
-    cases = dev_questions if questions is None else questions
+    cases = test_questions if questions is None else questions
 
     for case in cases[:num_questions]:
-        case_input = case["input"]
+        case_input = create_llm_analysis_json(case["input"])
         query = "\n".join(
             obs.get("text") or f"{obs['attr']} {obs['value']}"
             for obs in case_input.get("situation") or []
@@ -197,6 +203,8 @@ def run_rag_on_splits(splits, name: str, num_questions: int = 5, *,
 
         ans = response.content if hasattr(response, "content") else str(response)
         results.append({
+            **rag_eval.evaluate_rag(case["answer"], docs, ans, elapsed_sec,
+                                    analysis_json=case_input, extraction_method=extraction_method),
             "response_from_llm": response,
             "llm_answer": ans,
             "input": case_input,
@@ -204,12 +212,18 @@ def run_rag_on_splits(splits, name: str, num_questions: int = 5, *,
             "retrieval_query": query,
             "retrieved_docs": docs
         })
+    if results:
+        count = len(results)
+        print(f"[{name}] 전체 일치 {sum(r['exact_match'] for r in results)}/{count}")
+        for field in results[0]["field_matches"]:
+            matches = [r["field_matches"][field] for r in results if r["field_matches"][field] is not None]
+            print(f"  {field} 일치 {sum(matches)}/{len(matches)}")
     return results
 
 
 # %% PyMuPDF4LLM 추출본으로 RAG 실행 및 결과 출력
 res_4LLMpdf = run_rag_on_splits(
-    split_4llm, "PyMuPDF4LLM", num_questions=10, questions=dev_questions, extraction_method="pymupdf4llm",
+    split_4llm, "PyMuPDF4LLM", num_questions=10, questions=test_questions, extraction_method="pymupdf4llm",
 )
 for r in res_4LLMpdf:
     print("Q:", json.dumps(r["input"], ensure_ascii=False))
@@ -222,7 +236,7 @@ for r in res_4LLMpdf:
 
 # %% VLM 추출본으로 RAG 실행 및 결과 출력
 res_vlm = run_rag_on_splits(
-    split_vlm, "VLM", num_questions=10, questions=dev_questions, extraction_method="vlm",
+    split_vlm, "VLM", num_questions=10, questions=test_questions, extraction_method="vlm",
 )
 for r in res_vlm:
     print("Q:", json.dumps(r["input"], ensure_ascii=False))
@@ -231,15 +245,3 @@ for r in res_vlm:
     print("  LLM 답변:", r["llm_answer"])
     print("  LLM 전체 응답", r["response_from_llm"])
     print()
-    # print("Q:", json.dumps(r["input"], ensure_ascii=False))
-    # print("  정답:", json.dumps(r["expected_answer"], ensure_ascii=False))
-    # print("  검색된 PDF 페이지(순위순):", [d.metadata["page"] for d in r["retrieved_docs"]])
-    # print("  LLM 답변:", r["answer"])
-    # if r["candidate_pdf_matched"] is not None:
-    #     print("  후보 도표·페이지·인용 일치:", r["candidate_pdf_matched"])
-    # print(f"  JSON 파싱: {r['valid_json']}, 항목별 일치: {r['field_matches']}")
-    # print(f"  판정 상태: {r['status']}, 전체 일치: {r['exact_match']}, 근거성: {r['grounded']}, 속도: {r['elapsed']:.2f}s")
-    # if r["grounded"]:
-    #     pdf = r["grounded_evidence"]["pdf"]
-    #     print(f"  근거: [{pdf['chart']}] {pdf['quote']}")
-    # print()
