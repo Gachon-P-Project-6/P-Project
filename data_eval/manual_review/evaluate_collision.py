@@ -57,6 +57,7 @@ def main():
     ap.add_argument("--pred", required=True)
     ap.add_argument("--labels", default=os.path.join(HERE, "collision_labels.csv"))
     ap.add_argument("--name", default="M3")
+    ap.add_argument("--report", default="", help="결과 파일 (기본: 정답 파일 이름에 맞춰 collision_report[_test].md)")
     ap.add_argument("--boot", type=int, default=10000)
     args = ap.parse_args()
 
@@ -105,7 +106,8 @@ def main():
         lines.append(f"\n예측이 없는 영상 {len(missing)}건 (예: {missing[:3]}) — 3인칭으로 판정됐거나 충돌을 못 찾은 영상")
     text = "\n".join(lines)
     print(text)
-    with open(os.path.join(HERE, "collision_report.md"), "w", encoding="utf-8") as f:
+    rep = args.report or os.path.join(HERE, "collision_report_test.md" if "test" in os.path.basename(args.labels) else "collision_report.md")
+    with open(rep, "w", encoding="utf-8") as f:
         f.write(text + "\n")
 
 
