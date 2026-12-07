@@ -1,28 +1,17 @@
-"""PDF와 분석 JSON을 함께 사용하는 RAG 응답의 구조화된 평가.
-
-evaluate_rag(expected_answer, retrieved_docs, llm_answer, elapsed_sec,
-             analysis_json=prediction, type_id=selected_type)
-
-정답은 {"fault_percent": {"A": 70, "B": 30}} 형식이다.
-답변은 같은 fault_percent(데이터셋 A/B 기준)에 다음 필드를 추가한다.
-- type: 응답에서 적용한 사고 유형 번호
-- chart: 적용한 PDF 도표 번호
-- pdf_quote: 검색된 해당 도표 청크에서 인용한 문구
-- json_evidence: [{"path": ["situation", 0, "signal"], "value": "red"}] 형식의
-  관찰값 목록. path는 입력 JSON 루트부터의 키와 배열 인덱스다.
-
-analysis_json은 설명용 예측 객체 또는 그 JSON 문자열이다. type_id가
-생략되면 응답 유형이 입력 top3 후보에 포함되는지 검사한다.
-"""
+"""사고 장소, A/B 과실비율, 영상별 A 비율, 촬영 차량과 인용 근거를 평가한다."""
 import json
 import re
 from functools import lru_cache
 from pathlib import Path
 
 
-MAPPING_PATH = Path(__file__).resolve().parents[1] / "explanation" / "mapping.json"
 TEST_CASES_PATH = Path(__file__).with_name("rag_cases_test.jsonl")
 MISSING = object()
+
+
+def comparison_answer(answer):
+    """평가에 사용하는 네 필드만 뽑는다."""
+    return {key: answer.get(key) for key in ("place", "fault_percent", "label_rate_A", "my_side")}
 
 
 @lru_cache(maxsize=4)
@@ -36,12 +25,12 @@ def load_expected_answers(path=TEST_CASES_PATH):
                 name = case["video_name"]
                 if name in answers:
                     raise ValueError(f"중복 video_name: {name}")
-                answers[name] = case["answer"]
+                answers[name] = comparison_answer(case["answer"])
     return answers
 
 
 def check_accuracy(llm_answer, expected_answer):
-    """최종 A/B 과실비율을 당사자별로 비교한다."""
+    """예측한 A/B 과실비율을 정답의 fault_percent와 당사자별로 비교한다."""
     expected = expected_answer.get("fault_percent")
     if not _valid_rates(expected):
         raise ValueError("정답 fault_percent에는 합계가 100인 A/B 비율이 필요합니다.")
@@ -64,7 +53,7 @@ def _valid_rates(rates):
     )
 
 
-def _type_id(value):
+def _page_number(value):
     if type(value) in (str, int) and str(value).strip().isdecimal():
         return int(value)
     return None
@@ -84,35 +73,28 @@ def _value_at_path(payload, path):
     return value
 
 
-def check_grounded(retrieved_docs, llm_answer, analysis_json, type_id, *,
-                   extraction_method=None, expected_type=None):
-    """도표·인용·페이지 일치와 JSON 관찰값 및 유형 후보를 검사한다."""
-    answer_type = _type_id(llm_answer.get("type"))
-    candidates = {_type_id(item.get("type")) for item in analysis_json.get("top3") or []}
-    type_matched = answer_type is not None and (
-        answer_type in candidates if type_id is None else answer_type == type_id
-    )
-    mapping = json.loads(MAPPING_PATH.read_text(encoding="utf-8")) if MAPPING_PATH.is_file() else {}
-    reference = mapping.get(str(expected_type))
+def check_grounded(retrieved_docs, llm_answer, analysis_json, *, extraction_method=None):
+    """인용한 도표와 문구가 해당 PDF 청크에 있고 관찰값이 분석 입력에 있는지 검사한다."""
     page_offset = {None: None, "pymupdf4llm": 1, "vlm": 0}[extraction_method]
     chart = llm_answer.get("chart")
-    expected_chart = reference["chart"] if reference else None
-    expected_item = reference.get("item") if reference else None
-    chart_matched = expected_chart is not None and chart == expected_chart
-    item_matched = expected_item is None or llm_answer.get("chart_item") == expected_item
+    item = llm_answer.get("chart_item")
     raw_quote = llm_answer.get("pdf_quote")
     quote = " ".join(raw_quote.split()) if isinstance(raw_quote, str) else ""
     pdf_evidence = None
-    if chart_matched and item_matched and quote:
+    if isinstance(chart, str) and chart.strip() and quote:
         chart_pattern = re.compile(rf"(?<![\w-]){re.escape(chart)}(?![\w-])")
         for doc in retrieved_docs:
             page = doc.metadata.get("page")
             if page_offset is not None and (
-                type(page) is not int or _type_id(llm_answer.get("pdf_page")) != page + page_offset
+                type(page) is not int or _page_number(llm_answer.get("pdf_page")) != page + page_offset
             ):
                 continue
             content = " ".join(doc.page_content.split())
-            if chart_pattern.search(content) and quote in content:
+            item_found = item is None or (
+                isinstance(item, str) and bool(item.strip())
+                and re.search(rf"(?<![\w]){re.escape(item)}(?![\w])", content)
+            )
+            if chart_pattern.search(content) and item_found and quote in content:
                 pdf_evidence = {"chart": chart, "quote": quote, "metadata": doc.metadata}
                 break
 
@@ -133,39 +115,53 @@ def check_grounded(retrieved_docs, llm_answer, analysis_json, type_id, *,
     return {
         "pdf_matched": pdf_evidence is not None,
         "json_matched": bool(json_evidence) and all(item["matched"] for item in json_evidence),
-        "type_matched": type_matched,
         "pdf": pdf_evidence,
         "json": json_evidence,
-        "input_type": type_id,
-        "mapped_chart": expected_chart,
-        "mapped_item": expected_item,
-        "mapping_available": reference is not None,
-        "chart_matched": chart_matched,
-        "item_matched": item_matched,
     }
 
 
 def evaluate_rag(expected_answer, retrieved_docs, llm_answer, elapsed_sec, *,
-                 analysis_json, type_id=None, extraction_method=None):
-    """정답 유형·과실비율과 응답이 인용한 입력 근거를 각각 채점한다."""
+                 analysis_json, extraction_method=None):
+    """정답 필드와 응답이 인용한 근거를 각각 채점한다."""
     if isinstance(analysis_json, str):
         analysis_json = json.loads(analysis_json)
     if isinstance(llm_answer, str):
+        text = llm_answer.strip()
+        lines = text.splitlines()
+        if (len(lines) >= 3 and lines[0].rstrip().lower() in ("```", "```json")
+                and lines[-1].strip() == "```"):
+            text = "\n".join(lines[1:-1])
         try:
-            llm_answer = json.loads(llm_answer)
+            llm_answer = json.loads(text)
         except json.JSONDecodeError:
             llm_answer = None
     valid_json = isinstance(llm_answer, dict)
-    answer = llm_answer if valid_json else {}
-    expected_type = _type_id(expected_answer.get("type"))
+    answer = dict(llm_answer) if valid_json else {}
     evidence = check_grounded(
-        retrieved_docs, answer, analysis_json, _type_id(type_id),
-        extraction_method=extraction_method, expected_type=expected_type,
+        retrieved_docs, answer, analysis_json, extraction_method=extraction_method,
     )
-    type_correct = _type_id(answer.get("type")) == expected_type if expected_type is not None else None
+    candidate = answer.get("candidate")
+    candidate_pdf_matched = None
+    if isinstance(candidate, dict):
+        candidate_pdf_matched = check_grounded(
+            retrieved_docs, candidate, analysis_json, extraction_method=extraction_method,
+        )["pdf_matched"]
     accuracy = check_accuracy(answer, expected_answer)
     base_rates = answer.get("base_fault_percent")
-    exact_match = type_correct is True and accuracy == "exact"
+    if "base_fault_percent" not in answer and "label_rate_A" in answer:
+        base_rates = answer.get("fault_percent")
+    rate_a = answer.get("label_rate_A")
+    side = expected_answer.get("my_side")
+    field_matches = {
+        "place": answer.get("place") == expected_answer["place"] if expected_answer.get("place") else None,
+        "fault_percent": accuracy == "exact",
+        "label_rate_A": (
+            type(rate_a) in (int, float) and rate_a == expected_answer["label_rate_A"]
+            if expected_answer.get("label_rate_A") is not None else None
+        ),
+        "my_side": answer.get("my_side") == side if side in ("A", "B") else None,
+    }
+    exact_match = all(match for match in field_matches.values() if match is not None)
     grounded = evidence["pdf_matched"] and evidence["json_matched"]
     if not exact_match:
         verdict = "답변이 일치하지 않는다"
@@ -174,10 +170,11 @@ def evaluate_rag(expected_answer, retrieved_docs, llm_answer, elapsed_sec, *,
     else:
         verdict = "답변이 맞지만 근거가 일치하지 않는다"
     return {
+        "predicted_answer": comparison_answer(answer),
+        "field_matches": field_matches,
         "verdict": verdict,
         "valid_json": valid_json,
         "status": answer.get("status"),
-        "type_correct": type_correct,
         "accuracy": accuracy,
         "exact_match": exact_match,
         "base_fault_matches_label": (
@@ -185,6 +182,7 @@ def evaluate_rag(expected_answer, retrieved_docs, llm_answer, elapsed_sec, *,
         ),
         "grounded": grounded,
         "grounded_evidence": evidence,
+        "candidate_pdf_matched": candidate_pdf_matched,
         "elapsed": elapsed_sec,
     }
 
