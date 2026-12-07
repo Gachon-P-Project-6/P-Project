@@ -214,24 +214,59 @@ def show_details(res: dict):
         )
 
 
+RAG_STATUS = {
+    "resolved": "영상별 최종 과실까지 확인",
+    "base_only": "기본과실까지 확인",
+    "insufficient_evidence": "근거 부족으로 판단 보류",
+}
+
+
+def _one_line(text) -> str:
+    return " ".join(str(text).split())
+
+
 def show_evidence(res: dict):
     st.markdown("#### 근거 조항")
-    ev = res.get("evidence", {})
+    ev = res.get("evidence") or {}
     if ev.get("status") != "ok":
-        st.caption("근거 설명과 아직 연결 전이라 예시 문장이에요.")
+        st.caption(ev.get("explanation") or "근거 설명과 아직 연결 전이에요.")
+        return
+
+    rs = ev.get("rag_status")
+    if rs:
+        st.markdown(f"`{RAG_STATUS.get(rs, rs)}`")
+    chart = ev.get("chart_id")
+    if ev.get("chart_item"):
+        chart = f"{chart} · {ev['chart_item']}" if chart else ev["chart_item"]
     base = ev.get("base_fault")
-    base_text = f"A {base.get('A')} : B {base.get('B')}" if base else "(연결 예정)"
-    lines = [
-        f"- **도표 번호**: {ev.get('chart_id') or '(연결 예정)'}",
-        f"- **기본과실**: {base_text}",
-        f"- **원문 인용**: {ev.get('quote') or '(과실비율 인정기준의 해당 조항이 들어갈 자리)'}",
-        f"- **설명**: {ev.get('explanation') or ''}",
-    ]
-    for m in ev.get("modifiers") or []:
-        lines.append(f"- **수정요소**: {m}")
+    base_text = f"A {base['A']} : B {base['B']}" if base else "확정하지 못했어요"
+    lines = [f"- **도표**: {chart or '확정하지 못했어요'}", f"- **기본과실**: {base_text}"]
+    if ev.get("situation_summary"):
+        lines.append(f"- **영상 상황**: {_one_line(ev['situation_summary'])}")
+    if ev.get("quote"):
+        lines.append(f"- **원문 인용**: {_one_line(ev['quote'])}")
+    if ev.get("explanation"):
+        lines.append(f"- **판단 근거**: {_one_line(ev['explanation'])}")
+    cand = ev.get("candidate")
+    if isinstance(cand, dict) and cand:
+        text = str(cand.get("chart") or "후보 도표")
+        miss = cand.get("missing_conditions")
+        if miss:
+            miss = miss if isinstance(miss, list) else [miss]
+            text += " (확인 필요: " + ", ".join(_one_line(m) for m in miss) + ")"
+        lines.append(f"- **후보 도표**: {text}")
     if ev.get("source"):
         lines.append(f"- **출처**: {ev['source']}")
     st.markdown("\n".join(lines))
+
+    top1 = res["top3"][0]
+    try:
+        differs = base is not None and float(base["A"]) != float(top1["rate_A"])
+    except (TypeError, ValueError):
+        differs = False
+    if differs:
+        st.caption(f"근거 설명은 상황 단서로 인정기준을 찾은 결과라, 1위 유형의 기본과실(A {top1['rate_A']:g})과 다를 수 있어요.")
+    st.caption("근거 설명은 LLM이 만든 문장이라 참고용으로만 봐 주세요.")
 
 
 def show_footer():
@@ -262,6 +297,11 @@ with st.sidebar:
         if health.get("load_errors"):
             with st.expander("모델을 못 불러온 이유"):
                 st.json(health["load_errors"])
+    if not health.get("rag_loaded"):
+        st.caption("근거 설명(RAG)은 연결되지 않았어요.")
+        if health.get("load_errors", {}).get("rag"):
+            with st.expander("근거 설명을 못 불러온 이유"):
+                st.code(health["load_errors"]["rag"])
     if not health.get("type_table"):
         st.warning("type_table.csv를 찾지 못해 유형 설명 없이 보여 줘요.")
     st.markdown("### 예시로 보기")
