@@ -1,6 +1,7 @@
 # AI Hub 라벨에서 나온 파일 (재배포 금지, 팀 공유 드라이브로만 주고받음)
 labels.csv
 situation_labels.csv
+ego_sides.csv
 frames/
 review_videos/
 
@@ -9,9 +10,26 @@ manual_review/*.xlsx
 manual_review/answer_key.csv
 manual_review/agreement_report.md
 manual_review/disagreements.csv
+manual_review/human_labels.csv
+manual_review/collision_labels.csv
+manual_review/collision_report.md
+manual_review/collision_videos/
+manual_review/collision_videos_test/
+manual_review/collision_labels_test.csv
+manual_review/collision_report_test.md
 
 # 산출물 (팀 규칙: 코드만 올림)
 predictions/
 results/
 figures/
 runs/
+
+# M1 노트북 전용 (frames_fix, npz는 레포 최상위 .gitignore에 없음.
+# 나머지는 최상위에도 있지만 export_for_github.py가 이 파일만 읽어서 함께 둠)
+frames_fix/
+*.npz
+*.mp4
+*.zip
+*.pt
+__pycache__/
+*.pyc
