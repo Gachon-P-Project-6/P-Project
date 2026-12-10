@@ -10,6 +10,11 @@ analysis/
 # 공유 드라이브에서 받은 압축 폴더
 drive-download-*/
 
+# RAG 평가용 사례 (AI Hub 라벨에서 나온 정답이 들어 있어 드라이브로만 공유)
+RAG/rag_cases_*
+RAG/test_questions.json
+RAG/*_inputs.json
+
 # 학습 산출물
 checkpoints/
 runs/
