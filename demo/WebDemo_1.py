@@ -4,10 +4,14 @@
 
 분석은 백엔드(demo/api_server.py)에 요청한다. 백엔드를 먼저 실행해야 한다.
 
+흐름: 영상 + 상황 질문 입력 → 분석 → 1안(가장 가능성 높은 판단)과 2안 → 근거
+      → 정보가 부족하면 되묻기 → 답만 보내 다시 판단(영상 재분석 없음)
+
 실행 (P-Project 폴더에서, 터미널 2개)
     터미널(서버)    uvicorn demo.api_server:app --port 8000
     터미널(웹)      streamlit run demo/WebDemo_1.py
 """
+import json
 import os
 import subprocess
 import tempfile
@@ -25,6 +29,9 @@ SITUATION_LABELS = {
     "other_direction": "상대 차 방향",
     "my_progress": "내 차 진행",
 }
+SIDE_TEXT = {"user": "입력한 답으로 내 차를 정했어요.", "user_pick": "직접 고른 쪽을 내 차로 정했어요.",
+             "model": "영상만 보고 내 차를 추정했어요. 아래에서 답을 입력하면 더 정확해져요."}
+FIRST_QUESTIONS = ("my_progress", "other_direction")   # 영상과 함께 먼저 받는 질문
 SOURCE_NOTE = "이 결과물은 한국지능정보사회진흥원의 AI Hub 교통사고 영상 데이터를 활용하였습니다."
 PRIVACY_NOTE = ("영상에는 번호판, 얼굴 같은 개인정보가 담길 수 있어요. 업로드 된 영상은 분석이 끝나면 "
                 "바로 삭제돼요. 분석결과는 참고용이며 법적 효력이 없어요.")
@@ -48,13 +55,25 @@ def api_get(path: str):
     return (r.json(), None) if r.status_code == 200 else (None, _detail(r))
 
 
-def api_analyze(file_name: str, data: bytes, center_s=None):
+def api_analyze(file_name: str, data: bytes, center_s=None, answers=None):
     """영상 분석 요청. 에러는 문장 또는 {"code": ...}"""
-    form = {} if center_s is None else {"center_s": str(center_s)}
+    form = {"answers": json.dumps(answers or {}, ensure_ascii=False)}
+    if center_s is not None:
+        form["center_s"] = str(center_s)
     try:
         r = requests.post(f"{API_URL}/analyze",
                           files={"video": (file_name, data, "video/mp4")},
                           data=form, timeout=300)
+    except requests.ConnectionError:
+        return None, OFF_MSG
+    return (r.json(), None) if r.status_code == 200 else (None, _detail(r))
+
+
+def api_answer(res: dict, answers: dict, side=None):
+    """영상 재분석 없이 사용자 답으로 다시 판단"""
+    body = {"analysis_id": res.get("analysis_id"), "answers": answers, "side": side, "source": res.get("source")}
+    try:
+        r = requests.post(f"{API_URL}/answer", json=body, timeout=120)
     except requests.ConnectionError:
         return None, OFF_MSG
     return (r.json(), None) if r.status_code == 200 else (None, _detail(r))
@@ -100,65 +119,135 @@ def to_my_fault(rate_a, side):
     return None
 
 
+# ---------------------------------------------------------------- 입력 양식
+def question_select(q: dict, key: str, current: str = ""):
+    """질문 하나를 선택 상자로. 반환값은 value 코드("" = 모름)."""
+    values = [o["value"] for o in q["options"]]
+    labels = {o["value"]: o["label"] for o in q["options"]}
+    index = values.index(current) if current in values else values.index("") if "" in values else 0
+    return st.selectbox(q["text"], values, index=index, format_func=lambda v: labels[v], key=key)
+
+
+def answer_form(questions: list, key: str, current: dict, first_only=False) -> dict:
+    answers = {}
+    first = [q for q in questions if q["id"] in FIRST_QUESTIONS]
+    rest = [q for q in questions if q["id"] not in FIRST_QUESTIONS]
+    for q in first:
+        answers[q["id"]] = question_select(q, f"{key}_{q['id']}", current.get(q["id"], ""))
+    if rest:
+        with st.expander("상황 더 입력하기 (선택)", expanded=not first_only):
+            for q in rest:
+                answers[q["id"]] = question_select(q, f"{key}_{q['id']}", current.get(q["id"], ""))
+    return {k: v for k, v in answers.items() if v}
+
+
 # ---------------------------------------------------------------- 결과 화면
-def show_fault(res: dict):
-    st.markdown("#### 예상 과실비율")
+def show_main(res: dict):
+    st.markdown("#### 가장 가능성 높은 판단")
     top1 = res["top3"][0]
-    side = None
-
-    if res.get("viewpoint") == 1:
-        pred, prob = res.get("my_side"), res.get("my_side_prob")
-        options = ["A", "B"]
-        default = options.index(pred) if pred in options else 0
-        label = "내 차(블랙박스를 찍은 차)는"
-        if prob is None or prob < SIDE_LOW:
-            msg = (f"내 차가 {pred}차라고 판단했지만 확신도가 {prob:.0%}로 낮아요. "
-                   if prob is not None else "내 차가 A인지 B인지 판단하지 못했어요. ")
-            st.warning(msg + "아래에서 직접 고를 수 있어요.")
-            side = st.radio(label, options, index=default, horizontal=True,
-                            format_func=lambda s: f"{s}차", key="side_pick")
-        else:
-            st.caption(f"내 차 = {pred}차로 판단 (판정 신뢰도 {prob:.0%})")
-            with st.expander("내 차가 다르면 바꾸기"):
-                side = st.radio(label, options, index=default, horizontal=True,
-                                format_func=lambda s: f"{s}차", key="side_pick")
-
+    side = res.get("my_side") if res.get("viewpoint") == 1 else None
     c1, c2 = st.columns(2)
-    if side is not None:
+    if side:
         mine = to_my_fault(top1["rate_A"], side)
         c1.metric("내 과실", f"{mine:g}")
         c2.metric("상대 과실", f"{100 - mine:g}")
+        st.caption(SIDE_TEXT.get(res.get("side_source"), ""))
     else:
         c1.metric("A차 과실", f"{top1['rate_A']:g}")
         c2.metric("B차 과실", f"{100 - top1['rate_A']:g}")
-        st.caption("3인칭 영상이라 어느 쪽이 내 차인지 정하지 않았어요.")
+        if res.get("viewpoint") != 1:
+            st.caption("3인칭 영상이라 어느 쪽이 내 차인지 정하지 않았어요.")
+    prob = top1.get("prob_cal") if top1.get("prob_cal") is not None else top1.get("prob")
+    st.markdown(f"**{top1['type']}번 유형** · {top1.get('desc') or '(유형 설명 없음)'}")
+    st.caption(f"이 유형일 가능성 {prob:.0%}" + (" (보정한 확률)" if res.get("calibrated") else ""))
 
+    alt = res.get("alternative")
     if res.get("low_confidence"):
         rates = [to_my_fault(c["rate_A"], side) if side else c["rate_A"] for c in res["top3"]]
         who = "내 과실" if side else "A차 과실"
-        st.warning(
-            f"모델의 확신이 낮아요 (1위 유형 {top1['prob']:.0%}). "
-            f"후보 유형에 따라 {who}이 {min(rates):g}~{max(rates):g} 사이일 수 있어요."
-        )
-    return side
+        st.warning(f"모델의 확신이 낮아요. 후보 유형에 따라 {who}이 {min(rates):g}~{max(rates):g} 사이일 수 있어요. "
+                   "아래에서 상황을 더 입력하면 판단에 도움이 돼요.")
+    elif alt:
+        mine = alt.get("my_fault")
+        rate = f"내 과실 {mine:g}" if (mine is not None and side) else f"A차 과실 {alt['rate_A']:g}"
+        p = alt.get("prob_cal")
+        st.info(f"**상황에 따라 바뀔 수 있어요** · {alt['type']}번 유형이라면 {rate}"
+                + (f" (가능성 {p:.0%})" if p is not None else "")
+                + f"\n\n{alt.get('desc') or ''}")
 
 
-def show_top3(res: dict, side):
-    st.markdown("#### 후보 사고 유형")
-    rows = []
-    for rank, c in enumerate(res["top3"], start=1):
-        mine = to_my_fault(c["rate_A"], side)
-        rows.append({
-            "순위": rank,
-            "유형": f"{c['type']}번",
-            "설명": c.get("desc") or "(유형 설명 없음)",
-            "확률": f"{c['prob']:.1%}",
-            "기본과실(A:B)": f"{c['rate_A']:g} : {100 - c['rate_A']:g}",
-            "내 과실": "-" if mine is None else f"{mine:g}",
-        })
-    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-    if not res.get("calibrated"):
-        st.caption("확률은 아직 보정 전 값이라 실제보다 높게 나올 수 있어요.")
+def need_more(res: dict) -> list:
+    """더 물어볼 질문 id 목록 (A/B가 안 갈렸거나 근거 판단이 보류된 경우)"""
+    if res.get("viewpoint") != 1 or not res.get("questions"):
+        return []
+    answered = set((res.get("user_answers") or {}).keys())
+    ask = [q for q in ((res.get("side_check") or {}).get("ask") or []) if q not in answered]
+    ev = res.get("evidence") or {}
+    if ev.get("rag_status") == "insufficient_evidence" or ev.get("status") == "no_query":
+        ask += [q["id"] for q in res["questions"] if q["id"] not in answered and q["id"] not in ask]
+    return ask
+
+
+def show_followup(res: dict):
+    """부족한 정보를 되묻고 영상 재분석 없이 다시 판단"""
+    if res.get("viewpoint") != 1 or not res.get("questions"):
+        return
+    ask = need_more(res)
+    st.markdown("#### 상황 정보로 다시 판단하기")
+    if ask:
+        names = {q["id"]: q["text"] for q in res["questions"]}
+        st.info("정확하게 판단하려면 정보가 더 필요해요. 아래 질문에 답해 주세요.\n\n"
+                + "\n".join(f"- {names[q]}" for q in ask if q in names))
+    else:
+        st.caption("답을 고치거나 더 입력하면 영상을 다시 분석하지 않고 판단을 바꿔 볼 수 있어요.")
+    current = res.get("user_answers") or {}
+    ordered = sorted(res["questions"], key=lambda q: (q["id"] not in ask, q["id"] not in FIRST_QUESTIONS))
+    with st.form("followup"):
+        answers = {}
+        for q in ordered:
+            answers[q["id"]] = question_select(q, f"re_{q['id']}", current.get(q["id"], ""))
+        if st.form_submit_button("이 정보로 다시 판단하기", type="primary"):
+            with st.spinner("다시 판단하고 있어요..."):
+                new, err = api_answer(res, {k: v for k, v in answers.items() if v})
+            if err:
+                st.error(err)
+            else:
+                st.session_state["result"] = new
+                st.rerun()
+
+    options = (res.get("side_check") or {}).get("options") or []
+    if len(options) == 2:
+        undecided = res.get("side_source") == "model"
+        with st.expander("내 차가 어느 쪽인지 직접 고르기", expanded=undecided and bool(current)):
+            st.caption(f"{res['top3'][0]['type']}번 유형의 두 차 설명이에요. 내 차에 해당하는 쪽을 골라 주세요.")
+            pick = st.radio("내 차는", [o["side"] for o in options], horizontal=False,
+                            format_func=lambda s: next(o["text"] for o in options if o["side"] == s), key="side_pick")
+            if st.button("이 차가 내 차예요"):
+                new, err = api_answer(res, current, side=pick)
+                if err:
+                    st.error(err)
+                else:
+                    st.session_state["result"] = new
+                    st.rerun()
+
+
+def show_top3(res: dict):
+    side = res.get("my_side") if res.get("viewpoint") == 1 else None
+    with st.expander("후보 유형 자세히 보기"):
+        rows = []
+        for rank, c in enumerate(res["top3"], start=1):
+            mine = to_my_fault(c["rate_A"], side)
+            p = c.get("prob_cal") if c.get("prob_cal") is not None else c["prob"]
+            rows.append({
+                "순위": rank,
+                "유형": f"{c['type']}번",
+                "설명": c.get("desc") or "(유형 설명 없음)",
+                "가능성": f"{p:.1%}",
+                "기본과실(A:B)": f"{c['rate_A']:g} : {100 - c['rate_A']:g}",
+                "내 과실": "-" if mine is None else f"{mine:g}",
+            })
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        st.caption("같은 영상이라도 신호, 진입 순서 같은 상황에 따라 유형이 달라질 수 있어요.")
 
 
 def show_situation(res: dict):
@@ -167,11 +256,14 @@ def show_situation(res: dict):
         st.info("3인칭 영상이라 신호·진입 순서 같은 상황 단서를 뽑지 않았어요.")
         return
     found = {s["attr"]: s for s in res.get("situation", []) if s.get("value") != "unknown"}
-    for attr, label in SITUATION_LABELS.items():
+    labels = dict(SITUATION_LABELS, my_road="길 넓이")
+    for attr, label in labels.items():
         s = found.get(attr)
-        if s:
-            st.markdown(f"- **{label}**: {s['text']}  `{s['prob']:.0%}`")
-        else:
+        if s and s.get("source") == "user":
+            st.markdown(f"- **{label}**: {s['text']}  `내 입력`")
+        elif s:
+            st.markdown(f"- **{label}**: {s['text']}  `영상 {s['prob']:.0%}`")
+        elif attr != "my_road":
             st.markdown(f"- **{label}**: 확인 불가")
 
 
@@ -282,7 +374,7 @@ def stop():
 # ---------------------------------------------------------------- 페이지
 st.set_page_config(page_title="교통사고 과실 분석 데모", layout="centered")
 st.title("교통사고 과실 분석")
-st.caption("블랙박스 영상으로 사고 유형과 과실비율을 예측하고 근거를 보여 줍니다.")
+st.caption("블랙박스 영상과 간단한 상황 정보로 사고 유형과 과실비율을 예측하고 근거를 보여 줍니다.")
 
 health, err = api_get("/health")
 if err:
@@ -291,7 +383,7 @@ if err:
 
 with st.sidebar:
     if health["mode"] == "model":
-        st.success("모델 연결됨: 올린 영상을 직접 분석해요.")
+        st.success("모델 연결됨: 업로드한 영상을 직접 분석해요.")
     else:
         st.info("예시 모드: 모델 파일이 없어 예시 영상만 분석해요.")
         if health.get("load_errors"):
@@ -308,8 +400,11 @@ with st.sidebar:
     samples, _ = api_get("/samples")
     picked = st.selectbox("예시 영상", ["(선택 안 함)"] + (samples["videos"] if samples else []))
 
-# 1. 업로드
-st.subheader("1. 영상 업로드")
+qdata, _ = api_get("/questions")
+QUESTIONS = (qdata or {}).get("questions") or []
+
+# 1. 영상과 상황 입력
+st.subheader("1. 영상과 사고 상황 입력")
 uploaded = st.file_uploader("블랙박스 영상 (mp4, 사고 앞뒤 10초 권장)", type=["mp4", "avi", "mov"])
 st.caption(PRIVACY_NOTE)
 
@@ -323,7 +418,7 @@ else:
 
 if st.session_state.get("key") != key:
     st.session_state.update(key=key, start_time=0, center_s=None, need_center=None,
-                            result=None, error=None, done=False)
+                            result=None, error=None, answers={})
     st.session_state.pop("side_pick", None)
 
 if uploaded is not None:
@@ -334,17 +429,27 @@ if uploaded is not None:
         playable = uploaded.getvalue()
     st.video(playable, format="video/mp4", start_time=st.session_state["start_time"])
 
-# 분석 요청 (영상마다 한 번)
-if not st.session_state["done"]:
-    with st.spinner("영상을 분석하고 있어요..."):
+if st.session_state["result"] is None and not st.session_state["need_center"]:
+    with st.form("first_input"):
+        if QUESTIONS:
+            st.markdown("**사고 상황을 알려 주세요** · 모르면 '모름'으로 두셔도 돼요.")
+            answers = answer_form(QUESTIONS, "q", st.session_state["answers"], first_only=True)
+        else:
+            answers = {}
+        go = st.form_submit_button("분석하기", type="primary")
+    if not go:
+        stop()
+    st.session_state["answers"] = answers
+    with st.spinner("영상을 분석하고 있어요... (1분 정도 걸려요)"):
         if uploaded is not None:
-            res, err = api_analyze(uploaded.name, uploaded.getvalue(), st.session_state["center_s"])
+            res, err = api_analyze(uploaded.name, uploaded.getvalue(), st.session_state["center_s"], answers)
         else:
             res, err = api_get(f"/results/{picked}")
-    st.session_state["done"] = True
+            if res and answers:
+                res, err = api_answer(res, answers)
     if isinstance(err, dict) and err.get("code") == "need_center":
         st.session_state["need_center"] = err
-        err = None
+        st.rerun()
     st.session_state["result"], st.session_state["error"] = res, err
 
 # 12초를 넘는 영상: 사고 시점 선택
@@ -354,8 +459,10 @@ if nc and st.session_state["result"] is None:
     dur = float(nc["duration_s"])
     center = st.slider("사고 시점 (초)", 0.0, dur, dur / 2, 0.5)
     st.caption("고른 시점의 앞뒤 5초만 잘라서 분석해요.")
-    if st.button("이 시점으로 분석하기"):
-        st.session_state.update(center_s=center, done=False, need_center=None)
+    if st.button("이 시점으로 분석하기", type="primary"):
+        with st.spinner("영상을 분석하고 있어요... (1분 정도 걸려요)"):
+            res, err = api_analyze(uploaded.name, uploaded.getvalue(), center, st.session_state["answers"])
+        st.session_state.update(center_s=center, need_center=None, result=res, error=err)
         st.rerun()
     stop()
 
@@ -376,18 +483,22 @@ if st.session_state["center_s"] is not None:
     st.caption(f"영상의 {st.session_state['center_s']:g}초 앞뒤 5초를 분석했어요.")
 
 if res.get("collision_time_s") is None:
-    st.error("판단 불가: 충돌 순간을 찾지 못했어요. 사고 순간이 담긴 영상을 다시 업로드해 주세요.")
+    st.error("분석 불가: 영상에서 충돌 순간을 찾지 못했어요. 사고 순간이 담긴 영상을 다시 업로드해 주세요.")
     stop()
+vc = res.get("video_check") or {}
+if not vc.get("ok", True):
+    st.warning("영상 확인 필요: " + vc["reason"])
 
-side = show_fault(res)
+show_main(res)
 st.divider()
-show_top3(res, side)
+show_evidence(res)
+st.divider()
+show_followup(res)
 st.divider()
 show_situation(res)
+show_top3(res)
 st.divider()
 show_timeline(res, uploaded is not None)
 show_details(res)
-st.divider()
-show_evidence(res)
 
 show_footer()
