@@ -32,6 +32,7 @@ AI Hub 교통사고 영상(차대차 교차로 4종, 5,324건)의 **라벨 정�
 | M3 (상황 판단·RAG) | `ClipDataset(..., with_situation=True)` | 신호 색(`my_signal`)·진입 순서(`first_entry`) 정답 포함 |
 | | `evaluate_situation.py` | 신호·진입 순서 정확도. 기준값("항상 내가 먼저" 등)과 같이 보고합니다 |
 | M1 | `calibrate.py` | 확신도 보정(온도 보정). 개발 세트로 온도 T를 정하고(5겹 교차검증으로 성적 계산), 테스트에는 같은 T를 적용. 1위 답은 그대로, ECE만 줄어듦. M2 개발 세트: ECE 15.5% → 10.7% |
+| M1 | `make_rag_cases.py` | 판단 기준표·근거 설명(RAG) 시험용 묶음. 통합 결과 JSON(explain)과 정답(유형, A/B 과실, 내 차, 내 과실, 신호·진입 순서)을 영상마다 한 줄로 → `rag_cases/rag_cases_<split>.jsonl` (드라이브로만 공유). 프롬프트는 dev로만 고치고 test는 마지막에 한 번 |
 | 전원 | `run_all_eval.py` | **한 번에 채점.** `predictions/`의 파일을 형식 검사 → 채점 → 종합표 → 통계 검정까지. 올리기 전에 `--check-only`로 형식만 확인 가능 |
 | | `evaluate.py` | 예측 CSV 하나를 채점합니다. Top-1/3, 과실 MAE, 야간·희소 유형 등 부분집합 결과 |
 | | `stats.py` | 여러 시드 평균, 신뢰구간, 방법 간 유의성 검정 (McNemar, Holm 보정) |
@@ -595,7 +596,7 @@ write_predictions("predictions/proposed_dev_seed1.csv", dev.video_names, type_pr
 
 팀 규칙: **코드만 올리고 산출물은 올리지 않는다.** AI Hub 데이터와 거기서 나온 파일도 재배포하면 안 되므로 올리지 않는다.
 
-| 올림 (53개, 약 0.9MB) | 안 올림 (`.gitignore`) |
+| 올림 (54개, 약 0.9MB) | 안 올림 (`.gitignore`) |
 |---|---|
 | 코드 `.py`, `run_b3.bat`, `b3_official/` | 영상·zip, `frames/` (약 2GB, 팀 공유 드라이브) |
 | `README.md`, `PREDICTION_FORMAT.md`, `requirements*.txt` | `labels.csv`, `situation_labels.csv` (AI Hub 라벨에서 나옴) |
