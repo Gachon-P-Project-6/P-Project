@@ -36,6 +36,7 @@ SOURCE_NOTE = "이 결과물은 한국지능정보사회진흥원의 AI Hub 교�
 PRIVACY_NOTE = ("영상에는 번호판, 얼굴 같은 개인정보가 담길 수 있어요. 업로드 된 영상은 분석이 끝나면 "
                 "바로 삭제돼요. 분석결과는 참고용이며 법적 효력이 없어요.")
 OFF_MSG = "백엔드가 꺼져 있어요. P-Project 폴더에서 `uvicorn demo.api_server:app --port 8000`을 먼저 실행해 주세요."
+BUSY_MSG = "서버가 다른 분석을 처리 중이거나 켜지는 중이에요. 잠시 후 새로고침(F5)하거나 다시 시도해 주세요."
 
 
 # ---------------------------------------------------------------- 백엔드 요청
@@ -50,6 +51,8 @@ def api_get(path: str):
     """(결과, None) 또는 (None, 에러)"""
     try:
         r = requests.get(f"{API_URL}{path}", timeout=10)
+    except requests.Timeout:
+        return None, BUSY_MSG
     except requests.ConnectionError:
         return None, OFF_MSG
     return (r.json(), None) if r.status_code == 200 else (None, _detail(r))
@@ -64,6 +67,8 @@ def api_analyze(file_name: str, data: bytes, center_s=None, answers=None):
         r = requests.post(f"{API_URL}/analyze",
                           files={"video": (file_name, data, "video/mp4")},
                           data=form, timeout=300)
+    except requests.Timeout:
+        return None, BUSY_MSG
     except requests.ConnectionError:
         return None, OFF_MSG
     return (r.json(), None) if r.status_code == 200 else (None, _detail(r))
@@ -74,6 +79,8 @@ def api_answer(res: dict, answers: dict, side=None):
     body = {"analysis_id": res.get("analysis_id"), "answers": answers, "side": side, "source": res.get("source")}
     try:
         r = requests.post(f"{API_URL}/answer", json=body, timeout=120)
+    except requests.Timeout:
+        return None, BUSY_MSG
     except requests.ConnectionError:
         return None, OFF_MSG
     return (r.json(), None) if r.status_code == 200 else (None, _detail(r))
@@ -440,7 +447,7 @@ if st.session_state["result"] is None and not st.session_state["need_center"]:
     if not go:
         stop()
     st.session_state["answers"] = answers
-    with st.spinner("영상을 분석하고 있어요... (1분 정도 걸려요)"):
+    with st.spinner("영상을 분석하고 있어요... (1분 정도 걸려요. 다른 분석이 진행 중이면 더 걸릴 수 있어요.)"):
         if uploaded is not None:
             res, err = api_analyze(uploaded.name, uploaded.getvalue(), st.session_state["center_s"], answers)
         else:
@@ -460,7 +467,7 @@ if nc and st.session_state["result"] is None:
     center = st.slider("사고 시점 (초)", 0.0, dur, dur / 2, 0.5)
     st.caption("고른 시점의 앞뒤 5초만 잘라서 분석해요.")
     if st.button("이 시점으로 분석하기", type="primary"):
-        with st.spinner("영상을 분석하고 있어요... (1분 정도 걸려요)"):
+        with st.spinner("영상을 분석하고 있어요... (1분 정도 걸려요. 다른 분석이 진행 중이면 더 걸릴 수 있어요)"):
             res, err = api_analyze(uploaded.name, uploaded.getvalue(), center, st.session_state["answers"])
         st.session_state.update(center_s=center, need_center=None, result=res, error=err)
         st.rerun()
