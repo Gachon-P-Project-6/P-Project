@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 
 import pandas as pd
 import requests
@@ -171,6 +172,8 @@ def show_main(res: dict):
     alt = res.get("alternative")
     if res.get("low_confidence"):
         rates = [to_my_fault(c["rate_A"], side) if side else c["rate_A"] for c in res["top3"]]
+        if side and res.get("my_fault_range") and res.get("side_source") != "user_pick":
+            rates = res["my_fault_range"]   # 서버가 후보 유형마다 사용자 답으로 내 차 A/B를 따로 정해 계산한 범위
         who = "내 과실" if side else "A차 과실"
         st.warning(f"모델의 확신이 낮아요. 후보 유형에 따라 {who}이 {min(rates):g}~{max(rates):g} 사이일 수 있어요. "
                    "아래에서 상황을 더 입력하면 판단에 도움이 돼요.")
@@ -195,31 +198,138 @@ def need_more(res: dict) -> list:
     return ask
 
 
+# ---------------------------------------------------------------- 되묻기 (AI와 대화하듯, 멘토링 반영)
+# 말풍선 문장은 결과 숫자로 만든 정해진 문장이다 (LLM이 만들지 않음 → 숫자를 지어내지 않음).
+def _ro(n) -> str:
+    """숫자 뒤 조사 '로/으로'"""
+    n = int(round(float(n)))
+    return "으로" if n % 10 in (0, 1, 3, 6, 7, 8) else "로"
+
+
+def _fault_of(res: dict):
+    side = res.get("my_side") if res.get("viewpoint") == 1 else None
+    return to_my_fault(res["top3"][0]["rate_A"], side) if side else None
+
+
+def result_message(res: dict, prev: dict = None) -> str:
+    """결과를 사람에게 말하듯 정리한 문장"""
+    top1 = res["top3"][0]
+    mine = _fault_of(res)
+    lines = []
+    if prev is not None:
+        before = _fault_of(prev)
+        if before is not None and mine is not None and before != mine:
+            lines.append(f"알려 주신 내용으로 다시 보니 내 과실이 **{before:g}에서 {mine:g}{_ro(mine)}** 바뀌었어요.")
+        else:
+            lines.append("알려 주신 내용으로 다시 판단해 봤어요.")
+    if mine is not None:
+        lines.append(f"지금 정보로는 **내 과실 {mine:g} : 상대 과실 {100 - mine:g}**일 가능성이 가장 높아요.")
+    else:
+        lines.append(f"지금 정보로는 **A차 {top1['rate_A']:g} : B차 {100 - top1['rate_A']:g}**일 가능성이 가장 높아요.")
+    same_type = prev is not None and prev["top3"][0]["type"] == top1["type"]
+    if top1.get("desc") and not same_type:          # 다시 판단해도 유형이 같으면 설명을 반복하지 않음
+        lines.append(f"{top1['type']}번 유형({top1['desc']}) 사고와 가장 비슷해 보여요.")
+    alt = res.get("alternative")
+    if res.get("low_confidence"):
+        rates = res.get("my_fault_range") if (mine is not None and res.get("side_source") != "user_pick") else None
+        if not rates:
+            rates = [to_my_fault(c["rate_A"], res.get("my_side")) if mine is not None else c["rate_A"] for c in res["top3"]]
+        if min(rates) != max(rates):
+            lines.append(f"다만 영상만으로는 확신이 낮아서, 상황에 따라 {min(rates):g}~{max(rates):g} 사이일 수도 있어요.")
+    elif alt:
+        f = alt.get("my_fault")
+        what = f"내 과실 {f:g}" if (f is not None and mine is not None) else f"A차 과실 {alt['rate_A']:g}"
+        lines.append(f"다만 상황에 따라 {alt['type']}번 유형으로 보면 {what}{_ro(f if f is not None else alt['rate_A'])} 바뀔 수 있어요.")
+    return "\n\n".join(lines)
+
+
+def _say(role: str, text: str):
+    st.session_state["chat"].append({"role": role, "text": text, "new": role == "assistant"})
+
+
+def _typing(text: str):
+    for ch in text:
+        yield ch
+        time.sleep(0.012)
+
+
+def _ask_next(res: dict) -> bool:
+    """아직 안 물어본 부족한 질문이 있으면 하나 묻는다"""
+    names = {q["id"]: q["text"] for q in res.get("questions") or []}
+    todo = [q for q in need_more(res) if q not in st.session_state["asked"] and q in names]
+    if not todo:
+        st.session_state["pending_q"] = None
+        return False
+    st.session_state["pending_q"] = todo[0]
+    _say("assistant", names[todo[0]])
+    return True
+
+
+def rejudge(res: dict, answers: dict, side=None, user_text=None):
+    """답을 보내 다시 판단하고, 결과를 말풍선으로 남긴다 (영상 재분석 없음)"""
+    if user_text:
+        _say("user", user_text)
+    with st.spinner("다시 판단하고 있어요..."):
+        new, err = api_answer(res, answers, side=side)
+    if err:
+        _say("assistant", f"다시 판단하지 못했어요. {err}")
+        return
+    st.session_state["result"] = new
+    st.session_state["chat_answers"] = {}
+    _say("assistant", result_message(new, prev=res))
+    if not _ask_next(new):
+        _say("assistant", "더 알려 주실 내용이 있으면 아래 '직접 입력하기'에서 답을 바꿔 볼 수 있어요.")
+
+
 def show_followup(res: dict):
-    """부족한 정보를 되묻고 영상 재분석 없이 다시 판단"""
+    """부족한 정보를 AI가 대화하듯 하나씩 되묻고, 답만 보내 다시 판단"""
     if res.get("viewpoint") != 1 or not res.get("questions"):
         return
-    ask = need_more(res)
-    st.markdown("#### 상황 정보로 다시 판단하기")
-    if ask:
-        names = {q["id"]: q["text"] for q in res["questions"]}
-        st.info("정확하게 판단하려면 정보가 더 필요해요. 아래 질문에 답해 주세요.\n\n"
-                + "\n".join(f"- {names[q]}" for q in ask if q in names))
-    else:
-        st.caption("답을 고치거나 더 입력하면 영상을 다시 분석하지 않고 판단을 바꿔 볼 수 있어요.")
-    current = res.get("user_answers") or {}
-    ordered = sorted(res["questions"], key=lambda q: (q["id"] not in ask, q["id"] not in FIRST_QUESTIONS))
-    with st.form("followup"):
-        answers = {}
-        for q in ordered:
-            answers[q["id"]] = question_select(q, f"re_{q['id']}", current.get(q["id"], ""))
-        if st.form_submit_button("이 정보로 다시 판단하기", type="primary"):
-            with st.spinner("다시 판단하고 있어요..."):
-                new, err = api_answer(res, {k: v for k, v in answers.items() if v})
-            if err:
-                st.error(err)
+    st.markdown("#### AI와 상황 확인하기")
+    if st.session_state.get("chat") is None:          # 이 영상의 첫 결과 → 대화 시작
+        st.session_state.update(chat=[], asked=[], pending_q=None, chat_answers={})
+        _say("assistant", result_message(res))
+        if need_more(res):
+            _say("assistant", "정확하게 판단하려면 몇 가지만 더 여쭤볼게요.")
+            _ask_next(res)
+        else:
+            _say("assistant", "답을 바꾸고 싶으면 아래 '직접 입력하기'에서 고칠 수 있어요. 영상은 다시 분석하지 않아요.")
+
+    for m in st.session_state["chat"]:
+        with st.chat_message(m["role"]):
+            if m["new"]:
+                st.write_stream(_typing(m["text"]))
+                m["new"] = False
             else:
-                st.session_state["result"] = new
+                st.markdown(m["text"])
+
+    qid = st.session_state.get("pending_q")
+    q = next((x for x in res["questions"] if x["id"] == qid), None)
+    if q:
+        opts = [o for o in q["options"] if o["value"]] + [o for o in q["options"] if not o["value"]]  # '모름'은 맨 뒤
+        cols = st.columns(len(opts))
+        for col, o in zip(cols, opts):
+            if col.button(o["label"], key=f"chat_{len(st.session_state['chat'])}_{qid}_{o['value']}", width="stretch"):
+                _say("user", o["label"])
+                st.session_state["asked"].append(qid)
+                if o["value"]:
+                    st.session_state["chat_answers"][qid] = o["value"]
+                if not _ask_next(res):                # 물어볼 게 끝나면 모은 답으로 한 번에 다시 판단
+                    new_answers = st.session_state["chat_answers"]
+                    if new_answers:
+                        rejudge(res, {**(res.get("user_answers") or {}), **new_answers})
+                    else:
+                        _say("assistant", "괜찮아요. 지금 정보로는 위 판단이 가장 가능성이 높아요.")
+                st.rerun()
+
+    current = res.get("user_answers") or {}
+    with st.expander("직접 입력하기 (답을 한꺼번에 고치기)"):
+        with st.form("followup"):
+            answers = {}
+            for x in res["questions"]:
+                answers[x["id"]] = question_select(x, f"re_{x['id']}", current.get(x["id"], ""))
+            if st.form_submit_button("이 정보로 다시 판단하기", type="primary"):
+                rejudge(res, {k: v for k, v in answers.items() if v}, user_text="입력한 내용으로 다시 판단해 주세요.")
                 st.rerun()
 
     options = (res.get("side_check") or {}).get("options") or []
@@ -230,12 +340,9 @@ def show_followup(res: dict):
             pick = st.radio("내 차는", [o["side"] for o in options], horizontal=False,
                             format_func=lambda s: next(o["text"] for o in options if o["side"] == s), key="side_pick")
             if st.button("이 차가 내 차예요"):
-                new, err = api_answer(res, current, side=pick)
-                if err:
-                    st.error(err)
-                else:
-                    st.session_state["result"] = new
-                    st.rerun()
+                text = next(o["text"] for o in options if o["side"] == pick)
+                rejudge(res, current, side=pick, user_text=f"내 차는 '{text}' 쪽이에요.")
+                st.rerun()
 
 
 def show_top3(res: dict):
@@ -339,6 +446,10 @@ def show_evidence(res: dict):
         chart = f"{chart} · {ev['chart_item']}" if chart else ev["chart_item"]
     base = ev.get("base_fault")
     base_text = f"A {base['A']} : B {base['B']}" if base else "확정하지 못했어요"
+    side = res.get("my_side") if res.get("viewpoint") == 1 else None
+    if base and side in ("A", "B"):   # base는 데이터셋 A/B 순서라 PDF 원문의 A/B와 다를 수 있음 → 내 차/상대 차로 표시
+        other = "B" if side == "A" else "A"
+        base_text = f"내 차 {base[side]} : 상대 차 {base[other]}"
     lines = [f"- **도표**: {chart or '확정하지 못했어요'}", f"- **기본과실**: {base_text}"]
     if ev.get("situation_summary"):
         lines.append(f"- **영상 상황**: {_one_line(ev['situation_summary'])}")
@@ -425,7 +536,7 @@ else:
 
 if st.session_state.get("key") != key:
     st.session_state.update(key=key, start_time=0, center_s=None, need_center=None,
-                            result=None, error=None, answers={})
+                            result=None, error=None, answers={}, chat=None)
     st.session_state.pop("side_pick", None)
 
 if uploaded is not None:

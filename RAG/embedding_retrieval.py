@@ -18,7 +18,7 @@ EXTRACTIONS = {
     "vlm": ("docs_vim.txt", r"(?=# PDF \d+쪽)", 1, 0),
     "pymupdf4llm": ("docs_4llm.txt", r"(?m)(?=^\*\*자동차사고 과실비율 인정기준 │\*\*)", 0, 1),
 }
-RAG_INPUT_KEYS = ("video_name", "my_side", "my_side_prob", "collision_time_s", "viewpoint", "situation")
+RAG_INPUT_KEYS = ("video_name", "my_side", "my_side_prob", "collision_time_s", "viewpoint", "situation", "predicted_type")
 
 
 def load_txt_pages(path, page_header, first_page):
@@ -46,10 +46,11 @@ def create_llm_analysis_json(case_input: dict) -> dict:
 
 
 def build_query(case_input: dict) -> str:
-    return "\n".join(
-        obs.get("text") or f"{obs['attr']} {obs['value']}"
-        for obs in case_input.get("situation") or []
-    )
+    lines = [obs.get("text") or f"{obs['attr']} {obs['value']}" for obs in case_input.get("situation") or []]
+    desc = (case_input.get("predicted_type") or {}).get("desc")
+    if desc and lines:      # 영상 모델 1안 유형 설명도 검색어에 넣는다 (상황 단서가 없으면 검색하지 않는 기존 동작 유지)
+        lines.insert(0, desc)
+    return "\n".join(lines)
 
 
 def load_questions(inputs_path, answers_path):
@@ -100,6 +101,8 @@ accident_situation에 관찰된 내용을 차량 주어가 분명한 문장으�
 5. 검색 근거나 관련 관찰이 없거나, 비율 또는 차량 역할을 읽을 수 없거나, 관찰상 동등한 후보들이 서로 다른 A/B 비율을 제시해 선택할 수 없을 때는 insufficient_evidence로 두고 비율만 null로 두세요. 여러 후보가 같은 A/B 기본비율을 지지하면 base_only로 그 공통 비율을 제시하고 도표 식별의 한계는 reason에 적으세요.
 6. chart, chart_item, pdf_page, pdf_quote에는 판단에 사용한 도표 번호, 세부 항목, 청크 머리말의 PDF 쪽수, 원문 인용을 쓰세요. printed_page는 청크에서 확인할 수 있을 때만 적으세요. 특정 도표를 선택할 수 없어도 인용 가능한 후보가 있으면 candidate에 chart, pdf_page, pdf_quote, missing_conditions를 기록하세요.
 7. 비율을 보류해도 accident_situation과 json_evidence에는 입력 관찰을 남기세요. json_evidence의 형식은 {"path": ["situation", 0, "value"], "value": "<실제 값>"}입니다. 설명은 한국어로 작성하세요.
+8. predicted_type이 있으면 영상 모델이 고른 1안 사고 유형입니다(desc는 장소와 데이터셋 A/B 차량 설명). 이 설명과 맞는 도표 항목을 검색된 청크에서 먼저 찾아 근거로 쓰세요. 과실 숫자는 그 도표에서 읽고, 청크에서 맞는 도표를 찾지 못하면 규칙 5를 따르세요. 1안 설명이 관찰과 분명히 모순될 때만 다른 항목을 고르고, reason에 1안과 다른 항목을 고른 이유를 적으세요.
+9. reason은 가장 유력한 판단으로 쓰되 단정하지 말고, 확인되지 않은 조건(진입 순서, 신호 등)에 따라 과실이 달라질 수 있으면 한 문장으로 덧붙이세요. reason에서는 PDF의 A/B와 데이터셋의 A/B가 섞이지 않도록 차량을 '촬영차'와 '상대차'로 부르세요.
 
 [출력 형식]
 다음 키를 가진 JSON 객체 하나를 출력하세요. 각 필드를 독립적으로 채우고, 예측 근거가 없는 필드에만 null을 쓰세요. status는 위 규칙에 따라 하나를 선택하세요.

@@ -88,7 +88,7 @@ def run(video_path, accident_time_s=None, *, user_answers=None):
     situation_dir = str(ROOT / "situation")
     if situation_dir not in sys.path:
         sys.path.insert(0, situation_dir)
-    from situation.full_pipeline import FullPipeline
+    from situation.full_pipeline import TYPE_DESC, FullPipeline
 
     analysis = FullPipeline().run(str(video), accident_time_s=accident_time_s, user_answers=user_answers)
     case = {
@@ -96,6 +96,9 @@ def run(video_path, accident_time_s=None, *, user_answers=None):
         "viewpoint": analysis["situation"]["viewpoint"],
         "situation": analysis["situation_text"],
     }
+    if analysis.get("top3"):   # 영상 모델 1안 유형 (demo/api_server.py와 같은 입력)
+        t = analysis["top3"][0]
+        case["predicted_type"] = {"type": int(t["type"]), "desc": TYPE_DESC.get(int(t["type"]))}
     answer, docs = run_rag(case, _load_rag())
     return {
         "analysis": analysis,

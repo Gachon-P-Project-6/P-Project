@@ -30,6 +30,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -212,6 +213,9 @@ def extract_details(r2: dict, r3: dict) -> dict:
     }
 
 
+PIPELINE_LOCK = threading.Lock()
+
+
 def run_pipeline(video_path: str, video_name: str):
     if MODE != "model":
         return SAMPLES.get(video_name), {}
@@ -243,8 +247,12 @@ def make_evidence(raw: dict) -> dict:
         return _evidence_note("no_query", "영상에서 확인된 상황 단서가 없어 인정기준을 검색하지 않았어요.")
 
     t0 = time.perf_counter()
+    case = raw
+    if raw.get("top3"):     # 영상 모델 1안 유형을 근거 설명에 넘긴다 (데이터셋 기준을 메인으로, 멘토링 반영)
+        t = raw["top3"][0]
+        case = dict(raw, predicted_type={"type": int(t["type"]), "desc": TYPE_DESC.get(int(t["type"]))})
     try:
-        answer, docs = run_rag(raw, RAG)
+        answer, docs = run_rag(case, RAG)
     except Exception as e:
         return _evidence_note("error", f"근거 설명을 만들지 못했어요. ({type(e).__name__})")
 
@@ -379,7 +387,7 @@ def result_by_name(video_name: str):
 
 
 @app.post("/analyze")
-async def analyze(video: UploadFile = File(...), center_s: float = Form(None), answers: str = Form("")):
+def analyze(video: UploadFile = File(...), center_s: float = Form(None), answers: str = Form("")):
     """영상 분석. 12초를 넘는 영상은 center_s(사고 시점, 초)가 필요하다.
     answers: 사용자 답 JSON 문자열 {"my_progress": "left", ...} (questions의 id와 value)"""
     t0 = time.perf_counter()
@@ -390,7 +398,7 @@ async def analyze(video: UploadFile = File(...), center_s: float = Form(None), a
     ext = Path(video.filename or "").suffix.lower()
     if ext not in ALLOWED_EXT:
         raise HTTPException(400, f"mp4, avi, mov 영상만 올릴 수 있어요. (받은 파일: {ext or '확장자 없음'})")
-    data = await video.read()
+    data = video.file.read()   # def 함수라 FastAPI가 별도 스레드에서 실행 → 분석 중에도 다른 요청에 응답
     if len(data) == 0:
         raise HTTPException(400, "빈 파일이에요.")
     if len(data) > MAX_UPLOAD_MB * 1024 * 1024:
@@ -421,7 +429,8 @@ async def analyze(video: UploadFile = File(...), center_s: float = Form(None), a
             cut_clip(src, clip, center_s, info)
             path = clip
 
-        raw, timing = run_pipeline(path, video_name)
+        with PIPELINE_LOCK:                          # 영상 분석은 한 번에 하나씩
+            raw, timing = run_pipeline(path, video_name)
     finally:
         for p in tmp_files:
             try:
