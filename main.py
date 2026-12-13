@@ -1,12 +1,10 @@
 """사고 영상 한 건을 분석하고 과실비율 RAG 결과를 함께 반환한다."""
 import argparse
-import ast
 from contextlib import redirect_stdout
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sys
 from tempfile import NamedTemporaryFile
 
@@ -52,39 +50,35 @@ def _persistent_index(chunks, embeddings, embedding_config, cache_dir):
 
 
 def _load_rag():
-    """평가 셀까지 실행되는 스크립트에서 한 건의 VLM 검색에 쓰는 정의만 로드한다."""
+    """웹과 CLI에서 공유하는 검색기와 JSON 응답 모델을 준비한다."""
     from dotenv import load_dotenv
     from langchain_community.embeddings import HuggingFaceEmbeddings
-    from langchain_core.documents import Document
     from langchain_openai import ChatOpenAI
-    from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+    from RAG.embedding_retrieval import EMBEDDING_CONFIG, TOP_K, load_chunks
 
     load_dotenv(RAG_DIR / ".env")
-    path = RAG_DIR / "embedding_retrieval.py"
-    functions = {"load_txt_pages", "create_llm_analysis_json", "format_rag_prompt"}
-    settings = {"doc_vlm", "text_spliter", "split_vlm", "embeddings", "TOP_K", "RAG_PROMPT"}
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    tree.body = [
-        node for node in tree.body
-        if (isinstance(node, ast.FunctionDef) and node.name in functions)
-        or (isinstance(node, ast.Assign) and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name) and node.targets[0].id in settings)
-    ]
-    scope = {
-        "rag_dir": RAG_DIR, "json": json, "re": re, "Document": Document,
-        "HuggingFaceEmbeddings": HuggingFaceEmbeddings,
-        "RecursiveCharacterTextSplitter": RecursiveCharacterTextSplitter,
-        "llm": ChatOpenAI(model="gpt-4o", temperature=0).bind(response_format={"type": "json_object"}),
-    }
-    exec(compile(tree, str(path), "exec"), scope)
-    embedding_config = next(ast.dump(node.value) for node in tree.body
-                            if isinstance(node, ast.Assign) and node.targets[0].id == "embeddings")
-    store = _persistent_index(scope["split_vlm"], scope["embeddings"], embedding_config,
-                              RAG_DIR / ".cache" / "vlm")
-    return store.as_retriever(search_kwargs={"k": scope["TOP_K"]}), scope["format_rag_prompt"], scope["llm"]
+    llm = ChatOpenAI(model="gpt-4o", temperature=0).bind(response_format={"type": "json_object"})
+    embeddings = HuggingFaceEmbeddings(**EMBEDDING_CONFIG)
+    config = json.dumps(EMBEDDING_CONFIG, sort_keys=True)
+    store = _persistent_index(load_chunks(), embeddings, config, RAG_DIR / ".cache" / "vlm")
+    return store.as_retriever(search_kwargs={"k": TOP_K}), llm
 
 
-def run(video_path, accident_time_s=None):
+def run_rag(case, rag):
+    """같은 상황 단서로 기준서를 검색하고 분리된 메시지로 근거 판단을 요청한다."""
+    from RAG.embedding_retrieval import build_query, format_rag_prompt
+
+    retriever, llm = rag
+    query = build_query(case)
+    docs = retriever.invoke(query) if query else []
+    answer = json.loads(llm.invoke(format_rag_prompt(case, docs)).content)
+    if not isinstance(answer, dict):
+        raise ValueError("RAG 응답은 JSON 객체여야 합니다.")
+    return answer, docs
+
+
+def run(video_path, accident_time_s=None, *, user_answers=None):
     """FullPipeline.run의 전체 결과와 RAG 판단을 JSON 직렬화 가능한 dict로 반환한다."""
     video = Path(video_path)
     if not video.is_file():
@@ -96,18 +90,13 @@ def run(video_path, accident_time_s=None):
         sys.path.insert(0, situation_dir)
     from situation.full_pipeline import FullPipeline
 
-    analysis = FullPipeline().run(str(video), accident_time_s=accident_time_s)
-    case = {key: analysis[key] for key in ("video_name", "my_side", "my_side_prob", "collision_time_s")}
-    case["viewpoint"] = analysis["situation"]["viewpoint"]
-    case["situation"] = analysis["situation_text"]
-
-    retriever, format_rag_prompt, llm = _load_rag()
-    query = "\n".join(obs.get("text") or f"{obs['attr']} {obs['value']}" for obs in case["situation"])
-    docs = retriever.invoke(query) if query else []
-    prompt = format_rag_prompt(case, docs, extraction_method="vlm")
-    answer = json.loads(llm.invoke(prompt).content)
-    if not isinstance(answer, dict):
-        raise ValueError("RAG 응답은 JSON 객체여야 합니다.")
+    analysis = FullPipeline().run(str(video), accident_time_s=accident_time_s, user_answers=user_answers)
+    case = {
+        **analysis,
+        "viewpoint": analysis["situation"]["viewpoint"],
+        "situation": analysis["situation_text"],
+    }
+    answer, docs = run_rag(case, _load_rag())
     return {
         "analysis": analysis,
         "rag": answer,
@@ -119,7 +108,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="영상 한 건의 M2·M3 분석과 과실비율 RAG 실행")
     parser.add_argument("--video", required=True, type=Path, help="사고 영상 파일 경로")
     parser.add_argument("--accident-time", type=float, help="원본 영상에서 사고가 발생한 시점(초)")
+    parser.add_argument("--answers", nargs="*", default=[], metavar="KEY=VALUE",
+                        help="사용자 답 (예: my_progress=left other_direction=opposite)")
     args = parser.parse_args()
+    try:
+        user_answers = dict(item.split("=", 1) for item in args.answers)
+    except ValueError:
+        parser.error("--answers는 KEY=VALUE 형식이어야 합니다.")
     with redirect_stdout(sys.stderr):
-        output = run(args.video, args.accident_time)
+        output = run(args.video, args.accident_time, user_answers=user_answers)
     print(json.dumps(output, ensure_ascii=False, indent=2))

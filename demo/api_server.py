@@ -129,9 +129,9 @@ except Exception as e:
 MODE = "model" if (M2_MODEL is not None and M3_MODEL is not None) else "sample"
 
 # 근거 설명 (RAG): 임베딩 모델과 검색 인덱스를 한 번만 준비한다
-RAG = None                  # (retriever, format_rag_prompt, llm)
+RAG = None                  # (retriever, llm)
 try:
-    from main import _load_rag  # main.py
+    from main import _load_rag, run_rag
     RAG = _load_rag()
 except Exception as e:
     LOAD_ERRORS["rag"] = f"{type(e).__name__}: {e}"
@@ -230,9 +230,6 @@ def run_pipeline(video_path: str, video_name: str):
     return explain, timing
 
 
-RAG_INPUT_KEYS = ("video_name", "my_side", "my_side_prob", "collision_time_s", "viewpoint", "situation")
-
-
 def _evidence_note(status: str, message: str) -> dict:
     return {"status": status, "chart_id": None, "base_fault": None, "quote": None,
             "explanation": message, "modifiers": [], "source": None}
@@ -242,19 +239,12 @@ def make_evidence(raw: dict) -> dict:
     """상황 단서로 인정기준을 검색하고 LLM 답변을 화면 형식으로 바꾼다."""
     if RAG is None:
         return _evidence_note("placeholder", "근거 설명과 아직 연결 전이에요.")
-    case = {k: raw.get(k) for k in RAG_INPUT_KEYS}
-    facts = case.get("situation") or []
-    if not facts:
+    if not raw.get("situation"):
         return _evidence_note("no_query", "영상에서 확인된 상황 단서가 없어 인정기준을 검색하지 않았어요.")
 
-    retriever, format_rag_prompt, llm = RAG
     t0 = time.perf_counter()
     try:
-        query = "\n".join(f.get("text") or f"{f['attr']} {f['value']}" for f in facts)
-        docs = retriever.invoke(query)
-        answer = json.loads(llm.invoke(format_rag_prompt(case, docs, extraction_method="vlm")).content)
-        if not isinstance(answer, dict):
-            raise ValueError("RAG 응답이 JSON 객체가 아니에요.")
+        answer, docs = run_rag(raw, RAG)
     except Exception as e:
         return _evidence_note("error", f"근거 설명을 만들지 못했어요. ({type(e).__name__})")
 
